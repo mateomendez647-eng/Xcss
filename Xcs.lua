@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.6.2 - Ultra Stealth & Modular / Precision TP + Best Ping Hop)
--- Blindaje Total + ESP Multi-Rig + Hitbox + Waypoints + Mute + Friends + Precision Raycast + Ping Hop
+-- HUB: xcs (Neon Glass v3.7.0 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + No-Fog + Head Attach/Orbit
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -34,7 +34,6 @@ math.randomseed(tick() * 1000)
 
 local LocalPlayer = Services.Players.LocalPlayer or Services.Players.PlayerAdded:Wait()
 local Camera = Services.Workspace.CurrentCamera
-local Mouse = LocalPlayer:GetMouse()
 local isTouchDevice = Services.UserInputService.TouchEnabled and not Services.UserInputService.KeyboardEnabled
 
 -- ==========================================
@@ -225,6 +224,8 @@ local function buildDefaultProfile()
         ESPTeammates = false,
         ESPIgnoreTeams = false,
         ESPNPCs = false,
+        ESPInteractives = false,
+        ESPInteractiveRange = 160,
         ESPBodyMarker = true,
         ESPInfo = true,
         ESPName = true,
@@ -236,18 +237,20 @@ local function buildDefaultProfile()
             Fly        = "Z",
             FreeCam    = "C",
             Fullbright = "B",
+            NoFog      = "N",
             Teleport   = "G",
             XRay       = "K",
             Delete     = "L",
             Restore    = "R",
             ESP        = "H",
             InfJump    = "J",
+            AntiVoid   = "None",
         },
         QuickVisible = {
             TPS = true, Invisicam = true, FPXRay = true, ESP = true,
             DeleteMode = true, Noclip = true, InfJump = true, Fly = true,
-            FreeCam = true, Fullbright = true, ThirdPerson = true,
-            InstantInteract = true, Restore = true
+            FreeCam = true, Fullbright = true, NoFog = true, ThirdPerson = true,
+            InstantInteract = true, AntiVoid = true, Restore = true
         },
         Positions = {
             MainFrame             = {x = 20,  y = 90},
@@ -265,6 +268,8 @@ local function buildDefaultProfile()
             Quick_ThirdPerson     = {x = 260, y = 145},
             Quick_Restore         = {x = 60,  y = 190},
             Quick_InstantInteract = {x = 100, y = 190},
+            Quick_AntiVoid        = {x = 140, y = 190},
+            Quick_NoFog           = {x = 180, y = 190},
         }
     }
 end
@@ -341,8 +346,8 @@ end
 local State = {
     TPS = false, Invisicam = false, FPXRay = false, ESP = false,
     DeleteMode = false, Noclip = false, InfJump = false, Fly = false,
-    FreeCam = false, Fullbright = false, ThirdPerson = false, InstantInteract = false,
-    HitboxExpander = false,
+    FreeCam = false, Fullbright = false, NoFog = false, ThirdPerson = false,
+    InstantInteract = false, HitboxExpander = false, AntiVoid = false,
 }
 
 local Runtime = {
@@ -351,6 +356,8 @@ local Runtime = {
     hubUnloaded = false,
     listeningFor = nil,
     spectatingPlayer = nil,
+    attachedPlayer = nil,
+    attachOrbitMode = false,
     filterQuery = "",
     playersSubView = "Server",
     ActiveTabName = nil,
@@ -379,6 +386,8 @@ local Modules = {
     flyAttachment = nil,
     flyLinearVel = nil,
     flyAlignOri = nil,
+    antiVoidConn = nil,
+    lastSafeCFrame = nil,
     fpXRayConn = nil,
     invisicamConn = nil,
     thirdPersonConn = nil,
@@ -388,12 +397,17 @@ local Modules = {
     espCharConns = {},
     npcCache = setmetatable({}, { __mode = "k" }),
     npcScanInitialized = false,
+    interactiveCache = setmetatable({}, { __mode = "k" }),
+    interactiveScanInitialized = false,
     freeCamConn = nil,
     freeCamRotateConn = nil,
     camYaw = 0,
     camPitch = 0,
     camPos = Vector3.zero,
     savedLighting = {},
+    noFogConn = nil,
+    savedFogLighting = {},
+    savedAtmospheres = setmetatable({}, { __mode = "k" }),
     xrayFilterList = {Camera},
     xrayRayParams = RaycastParams.new(),
     gfxBackup = setmetatable({}, { __mode = "k" }),
@@ -408,6 +422,8 @@ local Modules = {
     originalSoundVolumes = setmetatable({}, { __mode = "k" }),
     muteCharConns = {},
     originalHitboxProps = setmetatable({}, { __mode = "k" }),
+    attachConn = nil,
+    attachOrigCollide = setmetatable({}, { __mode = "k" }),
     playerCards = {},
     friendCards = {},
 }
@@ -425,12 +441,15 @@ local function unloadHub()
     Runtime.hubUnloaded = true
     env[ENV_CLEANUP_KEY] = nil
 
+    if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer() end
+    if State.AntiVoid and Funcs.toggleAntiVoid then Funcs.toggleAntiVoid(false) end
     if State.Invisicam and Funcs.toggleInvisicam then Funcs.toggleInvisicam(false) end
     if State.FPXRay and Funcs.toggleFPXRay then Funcs.toggleFPXRay(false) end
     if State.ESP and Funcs.toggleESP then Funcs.toggleESP(false) end
     if State.Noclip and Funcs.toggleNoclip then Funcs.toggleNoclip(false) end
     if State.Fly and Funcs.toggleFly then Funcs.toggleFly(false) end
     if State.FreeCam and Funcs.toggleFreeCam then Funcs.toggleFreeCam(false) end
+    if State.NoFog and Funcs.toggleNoFog then Funcs.toggleNoFog(false) end
     if State.Fullbright and Funcs.toggleFullbright then Funcs.toggleFullbright(false) end
     if State.ThirdPerson and Funcs.toggleThirdPerson then Funcs.toggleThirdPerson(false) end
     if State.InstantInteract and Funcs.toggleInstantInteract then Funcs.toggleInstantInteract(false) end
@@ -589,7 +608,7 @@ do
             Stealth.Disconnect(Modules.fpsDescendantConn)
             Modules.fpsDescendantConn = nil
 
-            if Modules.savedGfxLighting.GlobalShadows ~= nil and not State.Fullbright then
+            if Modules.savedGfxLighting.GlobalShadows ~= nil and not State.Fullbright and not State.NoFog then
                 Services.Lighting.GlobalShadows = Modules.savedGfxLighting.GlobalShadows
                 Services.Lighting.FogEnd = Modules.savedGfxLighting.FogEnd
                 pcall(function()
@@ -800,7 +819,7 @@ do
 end
 
 -- ==========================================
--- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP Y HITBOX)
+-- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP, HITBOX Y HEAD ATTACH)
 -- ==========================================
 do
     function Funcs.rebuildXRayFilter()
@@ -987,6 +1006,177 @@ do
         end
     end
 
+    -- ==========================================
+    -- 🛡️ ANTI-VOID (SALVAVIDAS DE CAÍDA AL VACÍO)
+    -- ==========================================
+    function Funcs.toggleAntiVoid(state)
+        State.AntiVoid = state
+        Funcs.syncQuickBtnVisual("AntiVoid", state)
+
+        if state then
+            Stealth.Disconnect(Modules.antiVoidConn)
+            Modules.antiVoidConn = Services.RunService.Heartbeat:Connect(function()
+                if not State.AntiVoid or Runtime.hubUnloaded then return end
+                local char = LocalPlayer.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if not hrp or not hum or hum.Health <= 0 then return end
+
+                local voidLimit = Services.Workspace.FallenPartsDestroyHeight
+                if voidLimit ~= voidLimit then voidLimit = -500 end
+
+                -- Guardar posición segura cuando toca suelo firme
+                if hum.FloorMaterial ~= Enum.Material.Air and hrp.Position.Y > (voidLimit + 20) then
+                    Modules.lastSafeCFrame = hrp.CFrame
+                end
+
+                -- Rescate antes de tocar el umbral de destrucción
+                if hrp.Position.Y <= (voidLimit + 14) then
+                    if Modules.lastSafeCFrame then
+                        Funcs.SafeTeleport(Modules.lastSafeCFrame + Vector3.new(0, 3.5, 0))
+                    else
+                        -- Plataforma de emergencia si nunca tocó suelo
+                        local plat = Stealth.New("Part", Services.Workspace)
+                        plat.Size = Vector3.new(14, 1, 14)
+                        plat.Anchored = true
+                        plat.CanCollide = true
+                        plat.Material = Enum.Material.Neon
+                        plat.Color = THEME.Accent
+                        plat.Transparency = 0.45
+                        plat.CFrame = CFrame.new(hrp.Position.X, voidLimit + 35, hrp.Position.Z)
+                        Funcs.SafeTeleport(CFrame.new(hrp.Position.X, voidLimit + 39, hrp.Position.Z))
+                        task.delay(8, function()
+                            if plat and plat.Parent then plat:Destroy() end
+                        end)
+                    end
+                end
+            end)
+        else
+            Stealth.Disconnect(Modules.antiVoidConn)
+            Modules.antiVoidConn = nil
+        end
+    end
+
+    -- ==========================================
+    -- 🧲 PEGARSE / ORBITAR EN LA CABEZA DEL JUGADOR (SIN FLOTAR EN SU VISTA)
+    -- ==========================================
+    local function setLocalAttachCollision(disableCollide)
+        local char = LocalPlayer.Character
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                if disableCollide then
+                    if Modules.attachOrigCollide[part] == nil then
+                        Modules.attachOrigCollide[part] = part.CanCollide
+                    end
+                    part.CanCollide = false
+                elseif Modules.attachOrigCollide[part] ~= nil then
+                    part.CanCollide = Modules.attachOrigCollide[part]
+                end
+            end
+        end
+        if not disableCollide then
+            Modules.attachOrigCollide = setmetatable({}, { __mode = "k" })
+        end
+    end
+
+    local function stopFreefallAnimations(hum)
+        if not hum then return end
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then return end
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            local n = string.lower(track.Name)
+            if string.find(n, "fall") or string.find(n, "jump") or string.find(n, "swim") then
+                track:Stop(0)
+            end
+        end
+    end
+
+    function Funcs.detachPlayer()
+        Runtime.attachedPlayer = nil
+        Stealth.Disconnect(Modules.attachConn)
+        Modules.attachConn = nil
+        setLocalAttachCollision(false)
+
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hum then
+            hum.PlatformStand = false
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+        if hrp then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end
+        if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
+    end
+
+    function Funcs.attachToPlayer(targetPlayer)
+        if not targetPlayer or targetPlayer == LocalPlayer or Runtime.attachedPlayer == targetPlayer then
+            Funcs.detachPlayer()
+            return
+        end
+
+        if State.Fly then Funcs.setFeatureState("Fly", false) end
+        if State.FreeCam then Funcs.setFeatureState("FreeCam", false) end
+
+        Runtime.attachedPlayer = targetPlayer
+        Stealth.Disconnect(Modules.attachConn)
+
+        local orbitAngle = 0
+        Modules.attachConn = Services.RunService.Heartbeat:Connect(function(dt)
+            if not Runtime.attachedPlayer or Runtime.hubUnloaded then
+                Funcs.detachPlayer()
+                return
+            end
+
+            local targetRig = Funcs.getPlayerRig(Runtime.attachedPlayer)
+            local targetHead = targetRig and (targetRig:FindFirstChild("Head") or targetRig:FindFirstChild("UpperTorso") or targetRig:FindFirstChild("HumanoidRootPart"))
+            local myChar = LocalPlayer.Character
+            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+
+            if not targetHead or not myHrp or not myHum or myHum.Health <= 0 then return end
+
+            -- Evitar animación de caída flotando y colisiones que empujen al objetivo
+            myHum.PlatformStand = true
+            stopFreefallAnimations(myHum)
+            setLocalAttachCollision(true)
+
+            -- Calcular altura exacta desde la suela de tus pies hasta la coronilla de su cabeza
+            local hipH = (myHum.RigType == Enum.HumanoidRigType.R6) and 2 or myHum.HipHeight
+            local footOffset = (myHrp.Size.Y * 0.5) + hipH
+            local headCrownOffset = (targetHead.Size.Y * 0.5) + footOffset - 0.12
+
+            -- Compensación ligera de velocidad para que el servidor replique pegado a su cabeza
+            local targetVel = targetHead.AssemblyLinearVelocity
+            local pingLead = targetVel * 0.032
+
+            local finalCFrame
+            if Runtime.attachOrbitMode then
+                orbitAngle = (orbitAngle + dt * 3.8) % (math.pi * 2)
+                local radius = 3.0
+                local ox = math.cos(orbitAngle) * radius
+                local oz = math.sin(orbitAngle) * radius
+                local orbitPos = targetHead.Position + Vector3.new(ox, headCrownOffset + 0.6, oz) + pingLead
+                local lookAtPos = Vector3.new(targetHead.Position.X, orbitPos.Y, targetHead.Position.Z)
+                finalCFrame = CFrame.lookAt(orbitPos, lookAtPos)
+            else
+                -- Extraer solo rotación horizontal (Yaw) para mantener tu avatar derecho sobre su cabeza
+                local _, targetYaw, _ = targetHead.CFrame:ToEulerAnglesYXZ()
+                local gluedPos = targetHead.Position + Vector3.new(0, headCrownOffset, 0) + pingLead
+                finalCFrame = CFrame.new(gluedPos) * CFrame.Angles(0, targetYaw, 0)
+            end
+
+            myHrp.CFrame = finalCFrame
+            myHrp.AssemblyLinearVelocity = targetVel
+            myHrp.AssemblyAngularVelocity = Vector3.zero
+        end)
+
+        if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
+    end
+
     local function makePromptInstant(prompt)
         if not prompt or not prompt:IsA("ProximityPrompt") then return end
         if Modules.originalPromptDurations[prompt] == nil then
@@ -1084,12 +1274,17 @@ do
         end
     end
 
+    -- ==========================================
+    -- 🎯 SISTEMA ESP (ENEMIGOS, EQUIPO, NPCs Y OBJETOS INTERACTIVOS)
+    -- ==========================================
     local ENEMY_FILL    = Color3.fromRGB(255, 0, 80)
     local ENEMY_OUTLINE = Color3.fromRGB(255, 255, 255)
     local TEAM_FILL     = Color3.fromRGB(0, 220, 120)
     local TEAM_OUTLINE  = Color3.fromRGB(210, 255, 235)
     local NPC_FILL      = Color3.fromRGB(245, 165, 35)
     local NPC_OUTLINE   = Color3.fromRGB(255, 240, 200)
+    local OBJ_FILL      = Color3.fromRGB(0, 210, 255)
+    local OBJ_OUTLINE   = Color3.fromRGB(220, 250, 255)
 
     local function shouldShowESPBillboard()
         return State.ESP
@@ -1107,6 +1302,15 @@ do
 
     local function buildESPString(displayName, hum, dist, modeTag)
         local parts = {}
+        if modeTag == "Object" then
+            local safeName = string.gsub(tostring(displayName), "[<>&]", "")
+            table.insert(parts, string.format('<font color="#00D2FF">📦 %s</font>', safeName))
+            if dist then
+                table.insert(parts, string.format('<font color="#91A0B9">%dm</font>', dist))
+            end
+            return table.concat(parts, ' <font color="#5A6982">•</font> ')
+        end
+
         if Config.ESPName ~= false then
             local safeName = string.gsub(tostring(displayName), "[<>&]", "")
             local nameColor = (modeTag == "Team") and "#64F5B4" or ((modeTag == "NPC") and "#FFD166" or "#F0F5FF")
@@ -1134,6 +1338,7 @@ do
 
     local function getRigParts(rig)
         if not rig then return nil, nil end
+        if rig:IsA("BasePart") then return rig, rig end
         local torso = rig:FindFirstChild("UpperTorso")
             or rig:FindFirstChild("Torso")
             or rig:FindFirstChild("HumanoidRootPart")
@@ -1157,15 +1362,16 @@ do
 
         Funcs.removeESPEntry(key)
 
-        local fillCol = (modeTag == "Team") and TEAM_FILL or ((modeTag == "NPC") and NPC_FILL or ENEMY_FILL)
-        local outCol  = (modeTag == "Team") and TEAM_OUTLINE or ((modeTag == "NPC") and NPC_OUTLINE or ENEMY_OUTLINE)
+        local isObj = (modeTag == "Object")
+        local fillCol = (modeTag == "Team") and TEAM_FILL or ((modeTag == "NPC") and NPC_FILL or (isObj and OBJ_FILL or ENEMY_FILL))
+        local outCol  = (modeTag == "Team") and TEAM_OUTLINE or ((modeTag == "NPC") and NPC_OUTLINE or (isObj and OBJ_OUTLINE or ENEMY_OUTLINE))
 
         local hl = Stealth.New("Highlight", UI.ScreenGui)
         hl.Adornee = rig
         hl.FillColor = fillCol
         hl.OutlineColor = outCol
-        hl.FillTransparency = (modeTag == "Team") and 0.65 or 0.5
-        hl.OutlineTransparency = 0
+        hl.FillTransparency = isObj and 0.65 or ((modeTag == "Team") and 0.65 or 0.5)
+        hl.OutlineTransparency = isObj and 0.15 or 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 
         local bodyGui = Stealth.New("BillboardGui", UI.ScreenGui)
@@ -1173,7 +1379,7 @@ do
         bodyGui.AlwaysOnTop = true
         bodyGui.Size = UDim2.new(0, 14, 0, 14)
         bodyGui.MaxDistance = 3500
-        bodyGui.Enabled = (Config.ESPBodyMarker ~= false)
+        bodyGui.Enabled = (not isObj) and (Config.ESPBodyMarker ~= false)
 
         local boxFrame = Stealth.New("Frame", bodyGui)
         boxFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1193,9 +1399,9 @@ do
         infoGui.Adornee = headPart
         infoGui.AlwaysOnTop = true
         infoGui.Size = UDim2.new(0, 220, 0, 22)
-        infoGui.StudsOffset = (headPart.Name == "Head") and Vector3.new(0, 2.1, 0) or Vector3.new(0, 3.2, 0)
+        infoGui.StudsOffset = isObj and Vector3.new(0, 1.5, 0) or ((headPart.Name == "Head") and Vector3.new(0, 2.1, 0) or Vector3.new(0, 3.2, 0))
         infoGui.MaxDistance = 3500
-        infoGui.Enabled = shouldShowESPBillboard()
+        infoGui.Enabled = isObj or shouldShowESPBillboard()
 
         local pill = Stealth.New("Frame", infoGui)
         pill.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1226,7 +1432,7 @@ do
         lbl.TextColor3 = Color3.fromRGB(240, 245, 255)
         lbl.TextStrokeTransparency = 0.65
 
-        local hum = rig:FindFirstChildOfClass("Humanoid")
+        local hum = (not isObj) and rig:FindFirstChildOfClass("Humanoid") or nil
         local myRig = Funcs.getPlayerRig(LocalPlayer)
         local _, myTorso = getRigParts(myRig)
         local dist = (myTorso and torsoPart) and math.floor((myTorso.Position - torsoPart.Position).Magnitude) or nil
@@ -1269,6 +1475,89 @@ do
                 Modules.npcCache[obj.Parent] = nil
             end
         end))
+    end
+
+    local function ensureInteractiveCache()
+        if Modules.interactiveScanInitialized then return end
+        Modules.interactiveScanInitialized = true
+
+        local function tryRegisterInteractive(obj)
+            if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
+                Modules.interactiveCache[obj] = true
+            end
+        end
+
+        for _, obj in ipairs(Services.Workspace:GetDescendants()) do
+            tryRegisterInteractive(obj)
+        end
+
+        HubMaid:GiveTask(Services.Workspace.DescendantAdded:Connect(tryRegisterInteractive))
+        HubMaid:GiveTask(Services.Workspace.DescendantRemoving:Connect(function(obj)
+            if Modules.interactiveCache[obj] then
+                Modules.interactiveCache[obj] = nil
+            end
+        end))
+    end
+
+    local function getCachedInteractiveTargets(myTorso)
+        local results = {}
+        if Config.ESPInteractives ~= true or not myTorso then return results end
+        ensureInteractiveCache()
+
+        local maxRange = Config.ESPInteractiveRange or 160
+        local seenAdornees = {}
+
+        for interObj in pairs(Modules.interactiveCache) do
+            if interObj and interObj.Parent then
+                local isActive = true
+                if interObj:IsA("ProximityPrompt") and not interObj.Enabled then
+                    isActive = false
+                end
+
+                if isActive then
+                    local parent = interObj.Parent
+                    local adornee = nil
+                    if parent:IsA("BasePart") then
+                        adornee = parent
+                    elseif parent:IsA("Model") then
+                        adornee = parent
+                    elseif parent:IsA("Attachment") and parent.Parent then
+                        adornee = parent.Parent
+                    end
+
+                    if adornee and not seenAdornees[adornee] then
+                        -- Ignorar prompts que pertenezcan a jugadores
+                        local ownerChar = adornee:IsA("Model") and adornee or adornee:FindFirstAncestorOfClass("Model")
+                        if not (ownerChar and Services.Players:GetPlayerFromCharacter(ownerChar)) then
+                            local _, part = getRigParts(adornee)
+                            if part then
+                                local dist = (myTorso.Position - part.Position).Magnitude
+                                if dist <= maxRange then
+                                    seenAdornees[adornee] = true
+                                    local label = ""
+                                    if interObj:IsA("ProximityPrompt") then
+                                        local objTxt = string.match(interObj.ObjectText or "", "^%s*(.-)%s*$")
+                                        local actTxt = string.match(interObj.ActionText or "", "^%s*(.-)%s*$")
+                                        if objTxt ~= "" and actTxt ~= "" then
+                                            label = objTxt .. " (" .. actTxt .. ")"
+                                        elseif objTxt ~= "" then
+                                            label = objTxt
+                                        elseif actTxt ~= "" then
+                                            label = actTxt
+                                        end
+                                    end
+                                    if label == "" then
+                                        label = adornee.Name
+                                    end
+                                    table.insert(results, { Adornee = adornee, Label = label, Dist = math.floor(dist) })
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return results
     end
 
     local function getCachedNPCModels()
@@ -1362,6 +1651,18 @@ do
                         entry.Label.Text = buildESPString(npcModel.Name, hum, dist, "NPC")
                     end
                 end
+            end
+        end
+
+        for _, item in ipairs(getCachedInteractiveTargets(myTorso)) do
+            local adornee = item.Adornee
+            activeKeys[adornee] = true
+            local entry = Modules.espEntries[adornee]
+            if not entry or not entry.InfoGui or not entry.InfoGui.Parent or not entry.InfoGui.Adornee then
+                Funcs.applyESPToRig(adornee, item.Label, adornee, "Object")
+            else
+                entry.InfoGui.Enabled = true
+                entry.Label.Text = buildESPString(item.Label, nil, item.Dist, "Object")
             end
         end
 
@@ -1572,6 +1873,75 @@ do
         end
     end
 
+    -- ==========================================
+    -- 🌫️ ANTI-NIEBLA (NO FOG INDEPENDIENTE)
+    -- ==========================================
+    local function suppressAtmosphere(obj)
+        if obj:IsA("Atmosphere") then
+            if not Modules.savedAtmospheres[obj] then
+                Modules.savedAtmospheres[obj] = {
+                    Density = obj.Density,
+                    Haze = obj.Haze,
+                    Glare = obj.Glare,
+                }
+            end
+            obj.Density = 0
+            obj.Haze = 0
+            obj.Glare = 0
+        end
+    end
+
+    function Funcs.toggleNoFog(state)
+        State.NoFog = state
+        Funcs.syncQuickBtnVisual("NoFog", state)
+
+        if state then
+            Modules.savedFogLighting = {
+                FogStart = Services.Lighting.FogStart,
+                FogEnd = Services.Lighting.FogEnd,
+            }
+            Services.Lighting.FogStart = 9e9
+            Services.Lighting.FogEnd = 9e9
+
+            for _, obj in ipairs(Services.Lighting:GetDescendants()) do
+                suppressAtmosphere(obj)
+            end
+
+            Stealth.Disconnect(Modules.noFogConn)
+            Modules.noFogConn = Services.RunService.RenderStepped:Connect(function()
+                if not State.NoFog then return end
+                if Services.Lighting.FogEnd < 9e8 then
+                    Services.Lighting.FogStart = 9e9
+                    Services.Lighting.FogEnd = 9e9
+                end
+                for _, obj in ipairs(Services.Lighting:GetChildren()) do
+                    if obj:IsA("Atmosphere") and (obj.Density > 0 or obj.Haze > 0) then
+                        suppressAtmosphere(obj)
+                    end
+                end
+            end)
+        else
+            Stealth.Disconnect(Modules.noFogConn)
+            Modules.noFogConn = nil
+
+            if not State.Fullbright and not Config.FPSBooster and Modules.savedFogLighting.FogEnd then
+                Services.Lighting.FogStart = Modules.savedFogLighting.FogStart
+                Services.Lighting.FogEnd = Modules.savedFogLighting.FogEnd
+            end
+
+            for atm, orig in pairs(Modules.savedAtmospheres) do
+                if atm and atm.Parent then
+                    pcall(function()
+                        atm.Density = orig.Density
+                        atm.Haze = orig.Haze
+                        atm.Glare = orig.Glare
+                    end)
+                end
+            end
+            Modules.savedAtmospheres = setmetatable({}, { __mode = "k" })
+        end
+    end
+
     function Funcs.toggleFullbright(state)
         State.Fullbright = state
         Funcs.syncQuickBtnVisual("Fullbright", state)
@@ -1595,7 +1965,7 @@ do
             Services.Lighting.OutdoorAmbient = Modules.savedLighting.OutdoorAmbient
             Services.Lighting.Brightness = Modules.savedLighting.Brightness
             Services.Lighting.ClockTime = Modules.savedLighting.ClockTime
-            Services.Lighting.FogEnd = Config.FPSBooster and 9e9 or Modules.savedLighting.FogEnd
+            Services.Lighting.FogEnd = (Config.FPSBooster or State.NoFog) and 9e9 or Modules.savedLighting.FogEnd
             Services.Lighting.GlobalShadows = Config.FPSBooster and false or Modules.savedLighting.GlobalShadows
         end
     end
@@ -1631,6 +2001,7 @@ do
         if state then
             cleanupFlyPhysics()
             if State.FreeCam and Funcs.toggleFreeCam then Funcs.setFeatureState("FreeCam", false) end
+            if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer() end
 
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1772,7 +2143,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.6.2"
+    header.Text = "   ◈ xcs Hub  v3.7.0"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -2078,7 +2449,7 @@ do
         end
 
         function TabObj:AddSlider(opts)
-            local card = Stealth.New("Frame", page)
+            local card = Stealth.New("Frame", opts.Parent or page)
             card.Size = UDim2.new(1, 0, 0, 38)
             card.BackgroundTransparency = 0.25
             card.BorderSizePixel = 0
@@ -2295,9 +2666,10 @@ local TabConfig  = UI.CreateTab("Ajust.", "⚙️")
 
 do
     TabMove:AddSection("Desplazamiento")
-    TabMove:AddToggle({ Key = "Fly",     Icon = "🕊️", Title = "Fly (Vuelo)",         Callback = Funcs.toggleFly })
-    TabMove:AddToggle({ Key = "Noclip",  Icon = "👻", Title = "Noclip (Atravesar)",  Callback = Funcs.toggleNoclip })
-    TabMove:AddToggle({ Key = "InfJump", Icon = "⚡", Title = "Infinite Jump",       Callback = Funcs.toggleInfJump })
+    TabMove:AddToggle({ Key = "Fly",      Icon = "🕊️", Title = "Fly (Vuelo)",         Callback = Funcs.toggleFly })
+    TabMove:AddToggle({ Key = "Noclip",   Icon = "👻", Title = "Noclip (Atravesar)",  Callback = Funcs.toggleNoclip })
+    TabMove:AddToggle({ Key = "InfJump",  Icon = "⚡", Title = "Infinite Jump",       Callback = Funcs.toggleInfJump })
+    TabMove:AddToggle({ Key = "AntiVoid", Icon = "🛡️", Title = "Anti-Void (Evitar Caída)", Callback = Funcs.toggleAntiVoid })
     if isTouchDevice then
         TabMove:AddToggle({ Key = "TPS", Icon = "📍", Title = "TPS (Toque en mapa)", Callback = function(v) State.TPS = v end })
     end
@@ -2479,7 +2851,7 @@ do
 
     TabVisuals:AddSection("Cámara y Visión")
     local espGroup = TabVisuals:AddCollapsibleToggle({
-        Key = "ESP", Icon = "🎯", Title = "ESP Jugadores", Callback = Funcs.toggleESP
+        Key = "ESP", Icon = "🎯", Title = "ESP Jugadores / Objetos", Callback = Funcs.toggleESP
     })
 
     Controls.espEnemiesToggle = TabVisuals:AddToggle({
@@ -2502,9 +2874,20 @@ do
         Icon = "🤖", Title = "ESP: Incluir Bots / NPCs", Default = Config.ESPNPCs == true,
         Callback = function(v) Config.ESPNPCs = v; saveStore(); Funcs.refreshESPAll() end
     })
+    Controls.espInteractivesToggle = TabVisuals:AddToggle({
+        Parent = espGroup.Container,
+        Icon = "📦", Title = "ESP: Objetos Interactivos", Default = Config.ESPInteractives == true,
+        Callback = function(v) Config.ESPInteractives = v; saveStore(); Funcs.refreshESPAll() end
+    })
+    Controls.espInteractiveRangeSlider = TabVisuals:AddSlider({
+        Parent = espGroup.Container,
+        Title = "Rango Objetos ESP", Min = 30, Max = 400, Default = Config.ESPInteractiveRange or 160, Suffix = " st",
+        OnChange = function(v) Config.ESPInteractiveRange = v end,
+        OnRelease = function() saveStore(); Funcs.refreshESPBillboards() end
+    })
     Controls.espBodyMarkerToggle = TabVisuals:AddToggle({
         Parent = espGroup.Container,
-        Icon = "📦", Title = "ESP: Marcador en Cuerpo", Default = Config.ESPBodyMarker ~= false,
+        Icon = "💠", Title = "ESP: Marcador en Cuerpo", Default = Config.ESPBodyMarker ~= false,
         Callback = function(v) Config.ESPBodyMarker = v; saveStore(); Funcs.refreshESPBillboards() end
     })
     Controls.espInfoToggle = TabVisuals:AddToggle({
@@ -2531,6 +2914,7 @@ do
     TabVisuals:AddToggle({ Key = "Invisicam",   Icon = "👁️", Title = "Invisicam + Zoom",     Callback = Funcs.toggleInvisicam })
     TabVisuals:AddToggle({ Key = "FPXRay",      Icon = "🧱", Title = "FP X-Ray (Paredes)",   Callback = Funcs.toggleFPXRay })
     TabVisuals:AddToggle({ Key = "Fullbright",  Icon = "☀️", Title = "Fullbright",           Callback = Funcs.toggleFullbright })
+    TabVisuals:AddToggle({ Key = "NoFog",       Icon = "🌫️", Title = "Anti-Niebla (No Fog)", Callback = Funcs.toggleNoFog })
     TabVisuals:AddToggle({ Key = "ThirdPerson", Icon = "🧍", Title = "Third Person Forzado", Callback = Funcs.toggleThirdPerson })
     TabVisuals:AddToggle({ Key = "FreeCam",     Icon = "🎥", Title = "Free Cam",             Callback = Funcs.toggleFreeCam })
 
@@ -2549,7 +2933,7 @@ end
 task.wait()
 
 -- ==========================================
--- 👥 PASO 4 DE CARGA: PESTAÑA 3 (JUGADORES, HITBOX, MUTE Y AMIGOS)
+-- 👥 PASO 4 DE CARGA: PESTAÑA 3 (JUGADORES, HITBOX, MUTE, HEAD ATTACH Y AMIGOS)
 -- ==========================================
 do
     local SubTabBar = Stealth.New("Frame", TabPlayers.Page)
@@ -2602,6 +2986,29 @@ do
     local PrevSpecBtn, prevSpecStroke = makeSpecNavBtn("◀", UDim2.new(0, 0, 0, 0),      UDim2.new(0, 28, 1, 0))
     local SelfSpecBtn, selfSpecStroke = makeSpecNavBtn("🏠 Mi Cámara", UDim2.new(0, 32, 0, 0), UDim2.new(1, -64, 1, 0))
     local NextSpecBtn, nextSpecStroke = makeSpecNavBtn("▶", UDim2.new(1, -28, 0, 0),    UDim2.new(0, 28, 1, 0))
+
+    -- Barra de control de Pegar / Orbitar en Cabeza
+    local AttachBar = Stealth.New("Frame", TabPlayers.Page)
+    AttachBar.Size = UDim2.new(1, 0, 0, 24)
+    AttachBar.BackgroundTransparency = 1
+
+    local DetachBtn = Stealth.New("TextButton", AttachBar)
+    DetachBtn.Size = UDim2.new(0.52, -2, 1, 0)
+    DetachBtn.Position = UDim2.new(0, 0, 0, 0)
+    DetachBtn.Text = "🧲 Cabeza: Libre"
+    DetachBtn.Font = Enum.Font.GothamBold
+    DetachBtn.TextSize = 8
+    Stealth.New("UICorner", DetachBtn).CornerRadius = UDim.new(0, 6)
+    local detachStroke = UI.applyNeonStroke(DetachBtn, THEME.Accent, 0.5, 1)
+
+    local AttachModeBtn = Stealth.New("TextButton", AttachBar)
+    AttachModeBtn.Size = UDim2.new(0.48, -2, 1, 0)
+    AttachModeBtn.Position = UDim2.new(0.52, 2, 0, 0)
+    AttachModeBtn.Text = "📌 Modo: Pegado"
+    AttachModeBtn.Font = Enum.Font.GothamBold
+    AttachModeBtn.TextSize = 8
+    Stealth.New("UICorner", AttachModeBtn).CornerRadius = UDim.new(0, 6)
+    local attachModeStroke = UI.applyNeonStroke(AttachModeBtn, THEME.Accent, 0.5, 1)
 
     local MuteAllBtn = Stealth.New("TextButton", TabPlayers.Page)
     MuteAllBtn.Size = UDim2.new(1, 0, 0, 22)
@@ -2784,6 +3191,38 @@ do
         Funcs.updateMuteVisuals()
     end)
 
+    function Funcs.updateAttachVisuals()
+        local isAttached = (Runtime.attachedPlayer ~= nil)
+        DetachBtn.BackgroundColor3 = isAttached and THEME.AccentRed or THEME.BgCard
+        DetachBtn.TextColor3 = isAttached and THEME.TextMain or THEME.TextMuted
+        DetachBtn.Text = isAttached and ("❌ Soltar (" .. Runtime.attachedPlayer.DisplayName .. ")") or "🧲 Cabeza: Libre"
+        detachStroke.Color = isAttached and THEME.AccentRed or THEME.Accent
+
+        AttachModeBtn.BackgroundColor3 = Runtime.attachOrbitMode and THEME.BgCardOn or THEME.BgCard
+        AttachModeBtn.TextColor3 = Runtime.attachOrbitMode and THEME.AccentGreen or THEME.Accent
+        AttachModeBtn.Text = Runtime.attachOrbitMode and "🪐 Modo: Orbitar" or "📌 Modo: Pegado"
+        attachModeStroke.Color = Runtime.attachOrbitMode and THEME.AccentGreen or THEME.Accent
+
+        for plr, data in pairs(Modules.playerCards) do
+            local isTarget = (Runtime.attachedPlayer == plr)
+            if data.HeadBtn then
+                data.HeadBtn.BackgroundColor3 = isTarget and THEME.AccentGreen or THEME.SwitchOff
+                data.HeadBtn.TextColor3 = isTarget and THEME.BgMain or THEME.TextMain
+            end
+        end
+    end
+
+    DetachBtn.MouseButton1Click:Connect(function()
+        if Runtime.attachedPlayer then
+            Funcs.detachPlayer()
+        end
+    end)
+
+    AttachModeBtn.MouseButton1Click:Connect(function()
+        Runtime.attachOrbitMode = not Runtime.attachOrbitMode
+        Funcs.updateAttachVisuals()
+    end)
+
     function Funcs.updatePlayersSubTabVisuals()
         local isServer = (Runtime.playersSubView == "Server")
         SubServerBtn.BackgroundColor3 = isServer and THEME.Accent or THEME.BgCard
@@ -2795,6 +3234,7 @@ do
         subFriendsStroke.Transparency = (not isServer) and 0.1 or 0.7
 
         SpectateBar.Visible = isServer
+        AttachBar.Visible = isServer
         MuteAllBtn.Visible = isServer
         hitboxToggleObj.Card.Visible = isServer
         Controls.hitboxSizeSlider.Card.Visible = isServer
@@ -2876,6 +3316,7 @@ do
         subFriendsStroke.Color = t.Accent
         Funcs.updatePlayersSubTabVisuals()
         Funcs.updateMuteVisuals()
+        Funcs.updateAttachVisuals()
 
         RefreshFriendsBtn.BackgroundColor3 = t.BgCard
         RefreshFriendsBtn.TextColor3 = t.Accent
@@ -3261,7 +3702,7 @@ do
         end)
 
         local nameLbl = Stealth.New("TextLabel", row)
-        nameLbl.Size = UDim2.new(1, -122, 0, 14)
+        nameLbl.Size = UDim2.new(1, -148, 0, 14)
         nameLbl.Position = UDim2.new(0, 30, 0, 2)
         nameLbl.BackgroundTransparency = 1
         nameLbl.Text = (isFriend and "⭐ " or "") .. p.DisplayName
@@ -3272,7 +3713,7 @@ do
         nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 
         local distLbl = Stealth.New("TextLabel", row)
-        distLbl.Size = UDim2.new(1, -122, 0, 11)
+        distLbl.Size = UDim2.new(1, -148, 0, 11)
         distLbl.Position = UDim2.new(0, 30, 0, 16)
         distLbl.BackgroundTransparency = 1
         distLbl.Text = "--- m"
@@ -3283,8 +3724,8 @@ do
 
         local isMutedInit = (Modules.mutedPlayers[p.UserId] == true) or Runtime.muteAllActive
         local muteBtn = Stealth.New("TextButton", row)
-        muteBtn.Size = UDim2.new(0, 22, 0, 18)
-        muteBtn.Position = UDim2.new(1, -86, 0.5, -9)
+        muteBtn.Size = UDim2.new(0, 20, 0, 18)
+        muteBtn.Position = UDim2.new(1, -112, 0.5, -9)
         muteBtn.BackgroundColor3 = isMutedInit and THEME.AccentRed or THEME.SwitchOff
         muteBtn.Text = isMutedInit and "🔇" or "🔊"
         muteBtn.TextColor3 = THEME.TextMain
@@ -3295,9 +3736,22 @@ do
             Funcs.setPlayerMuted(p, not (Modules.mutedPlayers[p.UserId] == true))
         end)
 
+        local headBtn = Stealth.New("TextButton", row)
+        headBtn.Size = UDim2.new(0, 26, 0, 18)
+        headBtn.Position = UDim2.new(1, -89, 0.5, -9)
+        headBtn.BackgroundColor3 = (Runtime.attachedPlayer == p) and THEME.AccentGreen or THEME.SwitchOff
+        headBtn.Text = "HEAD"
+        headBtn.TextColor3 = (Runtime.attachedPlayer == p) and THEME.BgMain or THEME.TextMain
+        headBtn.Font = Enum.Font.GothamBold
+        headBtn.TextSize = 7
+        Stealth.New("UICorner", headBtn).CornerRadius = UDim.new(0, 4)
+        headBtn.MouseButton1Click:Connect(function()
+            Funcs.attachToPlayer(p)
+        end)
+
         local tpBtn = Stealth.New("TextButton", row)
         tpBtn.Size = UDim2.new(0, 26, 0, 18)
-        tpBtn.Position = UDim2.new(1, -61, 0.5, -9)
+        tpBtn.Position = UDim2.new(1, -60, 0.5, -9)
         tpBtn.BackgroundColor3 = THEME.Accent
         tpBtn.Text = "TP"
         tpBtn.TextColor3 = THEME.BgMain
@@ -3324,7 +3778,7 @@ do
         end)
 
         Modules.playerCards[p] = {
-            Row = row, DistLabel = distLbl, MuteBtn = muteBtn,
+            Row = row, DistLabel = distLbl, MuteBtn = muteBtn, HeadBtn = headBtn,
             ViewBtn = viewBtn, Stroke = stroke, IsFriend = isFriend
         }
         if isMutedInit then Funcs.setPlayerMuted(p, true) end
@@ -3394,6 +3848,7 @@ do
         for k, v in pairs(State) do Funcs.syncQuickBtnVisual(k, v) end
         if Funcs.updateSpectateVisuals then Funcs.updateSpectateVisuals() end
         if Funcs.updateMuteVisuals then Funcs.updateMuteVisuals() end
+        if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
         if State.HitboxExpander then Funcs.refreshAllHitboxes() end
         saveStore()
     end
@@ -3467,6 +3922,8 @@ do
         Controls.espTeammatesToggle.Set(Config.ESPTeammates == true, true)
         Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
         Controls.espNpcsToggle.Set(Config.ESPNPCs == true, true)
+        Controls.espInteractivesToggle.Set(Config.ESPInteractives == true, true)
+        Controls.espInteractiveRangeSlider.Set(Config.ESPInteractiveRange or 160)
         Controls.espBodyMarkerToggle.Set(Config.ESPBodyMarker ~= false, true)
         Controls.espInfoToggle.Set(Config.ESPInfo ~= false, true)
         Controls.espNameToggle.Set(Config.ESPName ~= false, true)
@@ -3518,9 +3975,11 @@ do
         {Key = "DeleteMode",      Label = "Botón Borrador (DEL)"},
         {Key = "Noclip",          Label = "Botón Noclip (NOC)"},
         {Key = "InfJump",         Label = "Botón Inf Jump (JMP)"},
+        {Key = "AntiVoid",        Label = "Botón Anti-Void (AVD)"},
         {Key = "Fly",             Label = "Botón Fly (FLY)"},
         {Key = "FreeCam",         Label = "Botón Free Cam (CAM)"},
         {Key = "Fullbright",      Label = "Botón Fullbright (LGT)"},
+        {Key = "NoFog",           Label = "Botón Anti-Niebla (FOG)"},
         {Key = "ThirdPerson",     Label = "Botón Third Person (3PS)"},
         {Key = "Restore",         Label = "Botón Restaurar (RST)"},
     }
@@ -3545,9 +4004,11 @@ do
         {Title = "Tecla TP (PC)",     KeyName = "Teleport", DesktopOnly = true},
         {Title = "Tecla Invisicam",   KeyName = "Invisicam"},
         {Title = "Tecla Noclip",      KeyName = "Noclip"},
+        {Title = "Tecla Anti-Void",   KeyName = "AntiVoid"},
         {Title = "Tecla Fly",         KeyName = "Fly"},
         {Title = "Tecla Free Cam",    KeyName = "FreeCam"},
         {Title = "Tecla Fullbright",  KeyName = "Fullbright"},
+        {Title = "Tecla Anti-Niebla", KeyName = "NoFog"},
         {Title = "Tecla X-Ray",       KeyName = "XRay"},
         {Title = "Tecla ESP",         KeyName = "ESP"},
         {Title = "Tecla Inf Jump",    KeyName = "InfJump"},
@@ -3698,9 +4159,11 @@ do
     createQuickBtn("DeleteMode",      "DEL", function() Funcs.setFeatureState("DeleteMode",      not State.DeleteMode) end)
     createQuickBtn("Noclip",          "NOC", function() Funcs.setFeatureState("Noclip",          not State.Noclip) end)
     createQuickBtn("InfJump",         "JMP", function() Funcs.setFeatureState("InfJump",         not State.InfJump) end)
+    createQuickBtn("AntiVoid",        "AVD", function() Funcs.setFeatureState("AntiVoid",        not State.AntiVoid) end)
     createQuickBtn("Fly",             "FLY", function() Funcs.setFeatureState("Fly",             not State.Fly) end)
     createQuickBtn("FreeCam",         "CAM", function() Funcs.setFeatureState("FreeCam",         not State.FreeCam) end)
     createQuickBtn("Fullbright",      "LGT", function() Funcs.setFeatureState("Fullbright",      not State.Fullbright) end)
+    createQuickBtn("NoFog",           "FOG", function() Funcs.setFeatureState("NoFog",           not State.NoFog) end)
     createQuickBtn("ThirdPerson",     "3PS", function() Funcs.setFeatureState("ThirdPerson",     not State.ThirdPerson) end)
     createQuickBtn("Restore",         "RST", function(btn, stroke)
         Funcs.RestoreMap()
@@ -3838,9 +4301,11 @@ do
             local kb = Config.Keybinds
             if isKeyMatch(codeName, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
             if isKeyMatch(codeName, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
+            if isKeyMatch(codeName, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
             if isKeyMatch(codeName, kb.Fly)        then Funcs.setFeatureState("Fly",        not State.Fly) end
             if isKeyMatch(codeName, kb.FreeCam)    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
             if isKeyMatch(codeName, kb.Fullbright) then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
+            if isKeyMatch(codeName, kb.NoFog)      then Funcs.setFeatureState("NoFog",      not State.NoFog) end
             if isKeyMatch(codeName, kb.XRay)       then Funcs.setFeatureState("FPXRay",     not State.FPXRay) end
             if isKeyMatch(codeName, kb.ESP)        then Funcs.setFeatureState("ESP",        not State.ESP) end
             if isKeyMatch(codeName, kb.InfJump)    then Funcs.setFeatureState("InfJump",    not State.InfJump) end
@@ -3919,6 +4384,7 @@ do
 
     HubMaid:GiveTask(Services.Players.PlayerRemoving:Connect(function(plr)
         if Runtime.spectatingPlayer == plr then Funcs.resetSpectate() end
+        if Runtime.attachedPlayer == plr then Funcs.detachPlayer() end
         if Modules.espCharConns[plr] then Stealth.Disconnect(Modules.espCharConns[plr]); Modules.espCharConns[plr] = nil end
         if Modules.muteCharConns[plr] then Stealth.Disconnect(Modules.muteCharConns[plr]); Modules.muteCharConns[plr] = nil end
         Funcs.removeESPEntry(plr)
@@ -3934,9 +4400,11 @@ do
         Funcs.cacheCharacterParts(char)
         Funcs.rebuildXRayFilter()
         if State.Noclip      then Funcs.toggleNoclip(true) end
+        if State.AntiVoid    then Funcs.toggleAntiVoid(true) end
         if State.Invisicam   then Funcs.toggleInvisicam(true) end
         if State.FPXRay      then Funcs.toggleFPXRay(true) end
         if State.Fullbright  then Funcs.toggleFullbright(true) end
+        if State.NoFog       then Funcs.toggleNoFog(true) end
         if State.ThirdPerson then Funcs.toggleThirdPerson(true) end
         if State.Fly         then Funcs.toggleFly(true) end
     end))
