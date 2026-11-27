@@ -1,5 +1,5 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.5 - Ultra Stealth & Modular)
+-- HUB: xcs (Neon Glass v3.7.6 - Ultra Stealth & Modular)
 -- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
@@ -435,7 +435,11 @@ local Modules = {
     originalSoundVolumes = setmetatable({}, { __mode = "k" }),
     muteCharConns = {},
     originalHitboxProps = setmetatable({}, { __mode = "k" }),
-    attachConn = nil,
+    attachSteppedConn = nil,
+    attachHeartbeatConn = nil,
+    attachRenderConn = nil,
+    attachGravityForce = nil,
+    attachGravityAtt = nil,
     attachOrigCollide = setmetatable({}, { __mode = "k" }),
     sitAnimInstance = nil,
     sitAnimTrack = nil,
@@ -463,7 +467,7 @@ local function unloadHub()
     env[ENV_CLEANUP_KEY] = nil
 
     if Funcs.stopCustomAnimation then Funcs.stopCustomAnimation() end
-    if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer() end
+    if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer(false) end
     if State.AntiVoid and Funcs.toggleAntiVoid then Funcs.toggleAntiVoid(false) end
     if State.AntiSeats and Funcs.toggleAntiSeats then Funcs.toggleAntiSeats(false) end
     if State.Invisicam and Funcs.toggleInvisicam then Funcs.toggleInvisicam(false) end
@@ -1327,7 +1331,7 @@ do
     end
 
     -- ==========================================
-    -- 🎭 REPRODUCTOR DE ANIMACIONES PROPIAS + HEAD SIT ULTRA ESTABLE
+    -- 🎭 REPRODUCTOR DE ANIMACIONES PROPIAS + HEAD SIT SIN TEMBLOR
     -- ==========================================
     local DEFAULT_LOCOMOTION_NAMES = {
         idle = true, animation1 = true, animation2 = true,
@@ -1415,6 +1419,39 @@ do
         return false
     end
 
+    local function cleanupAttachGravity()
+        if Modules.attachGravityForce then
+            pcall(function() Modules.attachGravityForce:Destroy() end)
+            Modules.attachGravityForce = nil
+        end
+        if Modules.attachGravityAtt then
+            pcall(function() Modules.attachGravityAtt:Destroy() end)
+            Modules.attachGravityAtt = nil
+        end
+    end
+
+    local function setupAttachAntiGravity(char, hrp)
+        cleanupAttachGravity()
+        if not char or not hrp then return end
+
+        local totalMass = 0
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                totalMass += part:GetMass()
+            end
+        end
+
+        local att = Stealth.New("Attachment", hrp)
+        local vf = Stealth.New("VectorForce", hrp)
+        vf.Attachment0 = att
+        vf.RelativeTo = Enum.ActuatorRelativeTo.World
+        vf.ApplyAtCenterOfMass = true
+        vf.Force = Vector3.new(0, totalMass * Services.Workspace.Gravity, 0)
+
+        Modules.attachGravityAtt = att
+        Modules.attachGravityForce = vf
+    end
+
     local function setLocalAttachCollision(disableCollide)
         local char = LocalPlayer.Character
         if not char then return end
@@ -1499,8 +1536,14 @@ do
 
     function Funcs.detachPlayer(withJumpHop)
         Runtime.attachedPlayer = nil
-        Stealth.Disconnect(Modules.attachConn)
-        Modules.attachConn = nil
+        Stealth.Disconnect(Modules.attachSteppedConn)
+        Modules.attachSteppedConn = nil
+        Stealth.Disconnect(Modules.attachHeartbeatConn)
+        Modules.attachHeartbeatConn = nil
+        Stealth.Disconnect(Modules.attachRenderConn)
+        Modules.attachRenderConn = nil
+
+        cleanupAttachGravity()
         cleanupSitAnimation()
         setLocalAttachCollision(false)
 
@@ -1531,13 +1574,16 @@ do
         if State.FreeCam then Funcs.setFeatureState("FreeCam", false) end
 
         Runtime.attachedPlayer = targetPlayer
-        Stealth.Disconnect(Modules.attachConn)
+        Stealth.Disconnect(Modules.attachSteppedConn)
+        Stealth.Disconnect(Modules.attachHeartbeatConn)
+        Stealth.Disconnect(Modules.attachRenderConn)
+        cleanupAttachGravity()
         cleanupSitAnimation()
 
         local orbitAngle = 0
         local lastCharRef = nil
 
-        Modules.attachConn = Services.RunService.RenderStepped:Connect(function(dt)
+        local function syncHeadTransform(dt)
             if not Runtime.attachedPlayer or Runtime.hubUnloaded then
                 Funcs.detachPlayer(false)
                 return
@@ -1566,6 +1612,7 @@ do
                 lastCharRef = myChar
                 cleanupSitAnimation()
                 setLocalAttachCollision(true)
+                setupAttachAntiGravity(myChar, myHrp)
             end
 
             if not myHum.PlatformStand then
@@ -1577,31 +1624,40 @@ do
 
             local animator = myHum:FindFirstChildOfClass("Animator")
             local playingEmote = hasExternalAnimationPlaying(animator)
-
             ensureSitAnimationPlaying(myChar, myHum)
 
-            local baseHeightOffset = (Runtime.headPoseEnabled and not playingEmote) and 0.18 or 0.42
+            local baseHeightOffset = (Runtime.headPoseEnabled and not playingEmote) and 0.16 or 0.40
             local headTopY = targetHead.Position.Y + (targetHead.Size.Y * 0.5)
             local targetY = headTopY + (myHrp.Size.Y * 0.5) + baseHeightOffset
 
             local finalCFrame
             if Runtime.attachOrbitMode then
-                orbitAngle = (orbitAngle + dt * 3.8) % (math.pi * 2)
+                orbitAngle = (orbitAngle + (dt or 0.016) * 3.8) % (math.pi * 2)
                 local radius = 3.0
                 local ox = math.cos(orbitAngle) * radius
                 local oz = math.sin(orbitAngle) * radius
-                local orbitPos = Vector3.new(targetRoot.Position.X + ox, targetY + 0.45, targetRoot.Position.Z + oz)
-                local lookAtPos = Vector3.new(targetRoot.Position.X, orbitPos.Y, targetRoot.Position.Z)
+                local orbitPos = Vector3.new(targetHead.Position.X + ox, targetY + 0.45, targetHead.Position.Z + oz)
+                local lookAtPos = Vector3.new(targetHead.Position.X, orbitPos.Y, targetHead.Position.Z)
                 finalCFrame = CFrame.lookAt(orbitPos, lookAtPos)
             else
                 local _, rootYaw, _ = targetRoot.CFrame:ToEulerAnglesYXZ()
-                local anchorPos = Vector3.new(targetRoot.Position.X, targetY, targetRoot.Position.Z)
-                finalCFrame = (CFrame.new(anchorPos) * CFrame.Angles(0, rootYaw, 0)) * CFrame.new(0, 0, 0.12)
+                local anchorPos = Vector3.new(targetHead.Position.X, targetY, targetHead.Position.Z)
+                finalCFrame = (CFrame.new(anchorPos) * CFrame.Angles(0, rootYaw, 0)) * CFrame.new(0, 0, 0.10)
             end
 
             myHrp.AssemblyLinearVelocity = Vector3.zero
             myHrp.AssemblyAngularVelocity = Vector3.zero
             myHrp.CFrame = finalCFrame
+        end
+
+        Modules.attachSteppedConn = Services.RunService.Stepped:Connect(function(_, dt)
+            syncHeadTransform(dt)
+        end)
+        Modules.attachHeartbeatConn = Services.RunService.Heartbeat:Connect(function()
+            syncHeadTransform(0)
+        end)
+        Modules.attachRenderConn = Services.RunService.RenderStepped:Connect(function()
+            syncHeadTransform(0)
         end)
 
         if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
@@ -2644,7 +2700,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.5"
+    header.Text = "   ◈ xcs Hub  v3.7.6"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -4010,30 +4066,6 @@ do
         end
     end
 
-    local function fetchPresenceMap(userIds)
-        local map = {}
-        if #userIds == 0 then return map end
-        pcall(function()
-            local reqFn = (syn and syn.request) or http_request or request or (http and http.request)
-            if not reqFn then return end
-            local res = reqFn({
-                Url = "https://presence.roblox.com/v1/presence/users",
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = Services.HttpService:JSONEncode({ userIds = userIds })
-            })
-            if res and res.Body then
-                local decoded = Services.HttpService:JSONDecode(res.Body)
-                if decoded and type(decoded.userPresences) == "table" then
-                    for _, item in ipairs(decoded.userPresences) do
-                        map[tonumber(item.userId)] = item
-                    end
-                end
-            end
-        end)
-        return map
-    end
-
     local function joinExperienceOrServer(btn, origLabel, placeId, gameId)
         if Runtime.isHopping then return end
         Runtime.isHopping = true
@@ -4128,39 +4160,13 @@ do
             end)
 
             if ok and type(onlineList) == "table" and #onlineList > 0 then
-                local ids = {}
-                for _, f in ipairs(onlineList) do
-                    local uid = tonumber(f.VisitorId)
-                    if uid and uid > 0 then table.insert(ids, uid) end
-                end
-                local presenceMap = fetchPresenceMap(ids)
-
-                for _, f in ipairs(onlineList) do
-                    local uid = tonumber(f.VisitorId) or 0
-                    local pInfo = presenceMap[uid]
-                    if pInfo then
-                        if (not f.PlaceId or tonumber(f.PlaceId) == 0) and tonumber(pInfo.placeId) and tonumber(pInfo.placeId) > 0 then
-                            f.PlaceId = tonumber(pInfo.placeId)
-                        end
-                        if (not f.GameId or f.GameId == "") and pInfo.gameId and pInfo.gameId ~= "" then
-                            f.GameId = tostring(pInfo.gameId)
-                        end
-                        f._presenceType = tonumber(pInfo.userPresenceType) or 0
-                        if pInfo.lastLocation and pInfo.lastLocation ~= "" then
-                            f.LastLocation = pInfo.lastLocation
-                        end
-                    else
-                        f._presenceType = (tonumber(f.PlaceId) and tonumber(f.PlaceId) > 0) and 2 or 1
-                    end
-                end
-
                 table.sort(onlineList, function(a, b)
                     local pA = tonumber(a.PlaceId) or 0
                     local pB = tonumber(b.PlaceId) or 0
                     local gA = tostring(a.GameId or "")
                     local gB = tostring(b.GameId or "")
-                    local scoreA = (pA > 0 and gA ~= "") and 1 or ((pA > 0) and 2 or ((a._presenceType == 2) and 3 or 4))
-                    local scoreB = (pB > 0 and gB ~= "") and 1 or ((pB > 0) and 2 or ((b._presenceType == 2) and 3 or 4))
+                    local scoreA = (pA > 0 and gA ~= "") and 1 or ((pA > 0) and 2 or 3)
+                    local scoreB = (pB > 0 and gB ~= "") and 1 or ((pB > 0) and 2 or 3)
                     if scoreA ~= scoreB then return scoreA < scoreB end
                     return tostring(a.DisplayName or a.UserName) < tostring(b.DisplayName or b.UserName)
                 end)
@@ -4174,13 +4180,10 @@ do
                     local inSameServer = (gameId ~= "" and gameId == game.JobId)
                     local canJoinInstance = (placeId > 0 and gameId ~= "" and not inSameServer)
                     local canJoinPlace = (placeId > 0 and not inSameServer)
-                    local isPrivateInGame = (placeId == 0 and f._presenceType == 2)
 
                     local locText = tostring(f.LastLocation or "")
                     if locText == "" or locText == "Website" then
-                        if placeId > 0 then locText = "En experiencia"
-                        elseif isPrivateInGame then locText = "En juego (Unión privada)"
-                        else locText = "En línea (Web/Menú)" end
+                        locText = (placeId > 0) and "En experiencia" or "En línea"
                     end
 
                     local row = Stealth.New("Frame", FriendsListContainer)
@@ -4283,9 +4286,9 @@ do
                             end)
                         else
                             joinBtn.BackgroundColor3 = THEME.SwitchOff
-                            joinBtn.TextColor3 = isPrivateInGame and THEME.AccentAmber or THEME.TextMuted
+                            joinBtn.TextColor3 = THEME.TextMuted
                             joinBtn.AutoButtonColor = false
-                            joinBtn.Text = inSameServer and "AQUÍ" or (isPrivateInGame and "PRIVADO" or "WEB")
+                            joinBtn.Text = inSameServer and "AQUÍ" or "ONLINE"
                         end
                     end
 
