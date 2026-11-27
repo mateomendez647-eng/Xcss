@@ -1,5 +1,5 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.4 - Ultra Stealth & Modular)
+-- HUB: xcs (Neon Glass v3.7.5 - Ultra Stealth & Modular)
 -- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
@@ -1327,7 +1327,7 @@ do
     end
 
     -- ==========================================
-    -- 🎭 REPRODUCTOR DE ANIMACIONES PROPIAS (SIN BUGS) + HEAD SIT COMPATIBLE CON EMOTES
+    -- 🎭 REPRODUCTOR DE ANIMACIONES PROPIAS + HEAD SIT ULTRA ESTABLE
     -- ==========================================
     local DEFAULT_LOCOMOTION_NAMES = {
         idle = true, animation1 = true, animation2 = true,
@@ -1464,7 +1464,6 @@ do
 
         if not Runtime.headPoseEnabled or hasExternalAnimationPlaying(animator) then
             cleanupSitAnimation()
-            if hum.Sit then hum.Sit = false end
             return
         end
 
@@ -1486,7 +1485,7 @@ do
                 return animator:LoadAnimation(animInst)
             end)
             if ok and track then
-                track.Priority = Enum.AnimationPriority.Core
+                track.Priority = Enum.AnimationPriority.Action
                 track.Looped = true
                 track:Play(0.15)
                 Modules.sitAnimTrack = track
@@ -1538,7 +1537,7 @@ do
         local orbitAngle = 0
         local lastCharRef = nil
 
-        Modules.attachConn = Services.RunService.Heartbeat:Connect(function(dt)
+        Modules.attachConn = Services.RunService.RenderStepped:Connect(function(dt)
             if not Runtime.attachedPlayer or Runtime.hubUnloaded then
                 Funcs.detachPlayer(false)
                 return
@@ -1554,36 +1553,36 @@ do
             end
 
             local targetRig = Funcs.getPlayerRig(Runtime.attachedPlayer)
-            local targetHead = targetRig and (targetRig:FindFirstChild("Head") or targetRig:FindFirstChild("UpperTorso") or targetRig:FindFirstChild("HumanoidRootPart"))
-            if not targetHead then return end
+            if not targetRig then return end
+
+            local targetRoot = targetRig:FindFirstChild("HumanoidRootPart")
+                or targetRig:FindFirstChild("UpperTorso")
+                or targetRig:FindFirstChild("Torso")
+                or targetRig:FindFirstChildWhichIsA("BasePart", true)
+            local targetHead = targetRig:FindFirstChild("Head") or targetRoot
+            if not targetRoot or not targetHead then return end
 
             if myChar ~= lastCharRef then
                 lastCharRef = myChar
                 cleanupSitAnimation()
+                setLocalAttachCollision(true)
             end
 
-            if myHum.PlatformStand then myHum.PlatformStand = false end
-
-            if myHum:GetState() == Enum.HumanoidStateType.Freefall then
-                myHum:ChangeState(Enum.HumanoidStateType.RunningNoPhysics)
+            if not myHum.PlatformStand then
+                myHum.PlatformStand = true
+            end
+            if myHum.Sit then
+                myHum.Sit = false
             end
 
             local animator = myHum:FindFirstChildOfClass("Animator")
             local playingEmote = hasExternalAnimationPlaying(animator)
 
-            if Runtime.headPoseEnabled and not playingEmote then
-                if not myHum.Sit then myHum.Sit = true end
-            else
-                if myHum.Sit then myHum.Sit = false end
-            end
-
             ensureSitAnimationPlaying(myChar, myHum)
-            setLocalAttachCollision(true)
 
-            local baseHeightOffset = (Runtime.headPoseEnabled and not playingEmote) and 0.22 or 0.45
-            local sitSeatOffset = (targetHead.Size.Y * 0.5) + (myHrp.Size.Y * 0.5) + baseHeightOffset
-            local targetVel = targetHead.AssemblyLinearVelocity
-            local pingLead = targetVel * 0.032
+            local baseHeightOffset = (Runtime.headPoseEnabled and not playingEmote) and 0.18 or 0.42
+            local headTopY = targetHead.Position.Y + (targetHead.Size.Y * 0.5)
+            local targetY = headTopY + (myHrp.Size.Y * 0.5) + baseHeightOffset
 
             local finalCFrame
             if Runtime.attachOrbitMode then
@@ -1591,18 +1590,18 @@ do
                 local radius = 3.0
                 local ox = math.cos(orbitAngle) * radius
                 local oz = math.sin(orbitAngle) * radius
-                local orbitPos = targetHead.Position + Vector3.new(ox, sitSeatOffset + 0.5, oz) + pingLead
-                local lookAtPos = Vector3.new(targetHead.Position.X, orbitPos.Y, targetHead.Position.Z)
+                local orbitPos = Vector3.new(targetRoot.Position.X + ox, targetY + 0.45, targetRoot.Position.Z + oz)
+                local lookAtPos = Vector3.new(targetRoot.Position.X, orbitPos.Y, targetRoot.Position.Z)
                 finalCFrame = CFrame.lookAt(orbitPos, lookAtPos)
             else
-                local _, targetYaw, _ = targetHead.CFrame:ToEulerAnglesYXZ()
-                local baseCF = CFrame.new(targetHead.Position + pingLead) * CFrame.Angles(0, targetYaw, 0)
-                finalCFrame = baseCF * CFrame.new(0, sitSeatOffset, 0.12)
+                local _, rootYaw, _ = targetRoot.CFrame:ToEulerAnglesYXZ()
+                local anchorPos = Vector3.new(targetRoot.Position.X, targetY, targetRoot.Position.Z)
+                finalCFrame = (CFrame.new(anchorPos) * CFrame.Angles(0, rootYaw, 0)) * CFrame.new(0, 0, 0.12)
             end
 
-            myHrp.CFrame = finalCFrame
-            myHrp.AssemblyLinearVelocity = targetVel
+            myHrp.AssemblyLinearVelocity = Vector3.zero
             myHrp.AssemblyAngularVelocity = Vector3.zero
+            myHrp.CFrame = finalCFrame
         end)
 
         if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
@@ -2645,7 +2644,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.4"
+    header.Text = "   ◈ xcs Hub  v3.7.5"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -3651,7 +3650,6 @@ do
     Stealth.New("UICorner", MuteAllBtn).CornerRadius = UDim.new(0, 6)
     local muteAllStroke = UI.applyNeonStroke(MuteAllBtn, THEME.Accent, 0.5, 1)
 
-    -- Hitbox Expander minimizable igual que ESP
     local hitboxGroup = TabPlayers:AddCollapsibleToggle({
         Key = "HitboxExpander",
         Icon = "📦",
@@ -3868,8 +3866,6 @@ do
         Runtime.headPoseEnabled = not Runtime.headPoseEnabled
         if not Runtime.headPoseEnabled then
             cleanupSitAnimation()
-            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-            if hum and hum.Sit then hum.Sit = false end
         end
         Funcs.updateAttachVisuals()
     end)
