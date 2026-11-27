@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.1 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + No-Fog + Head Sit/Orbit
+-- HUB: xcs (Neon Glass v3.7.2 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Orbit
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -220,6 +220,8 @@ local function buildDefaultProfile()
         AntiAFK = true,
         FPSBooster = false,
         LockButtons = false,
+        AdminDetector = true,
+        AdminAutoHop = false,
         ESPEnemies = true,
         ESPTeammates = false,
         ESPIgnoreTeams = false,
@@ -245,12 +247,13 @@ local function buildDefaultProfile()
             ESP        = "H",
             InfJump    = "J",
             AntiVoid   = "None",
+            AntiSeats  = "None",
         },
         QuickVisible = {
             TPS = true, Invisicam = true, FPXRay = true, ESP = true,
             DeleteMode = true, Noclip = true, InfJump = true, Fly = true,
             FreeCam = true, Fullbright = true, NoFog = true, ThirdPerson = true,
-            InstantInteract = true, AntiVoid = true, Restore = true
+            InstantInteract = true, AntiVoid = true, AntiSeats = false, Restore = true
         },
         Positions = {
             MainFrame             = {x = 20,  y = 90},
@@ -270,6 +273,7 @@ local function buildDefaultProfile()
             Quick_InstantInteract = {x = 100, y = 190},
             Quick_AntiVoid        = {x = 140, y = 190},
             Quick_NoFog           = {x = 180, y = 190},
+            Quick_AntiSeats       = {x = 220, y = 190},
         }
     }
 end
@@ -348,6 +352,7 @@ local State = {
     DeleteMode = false, Noclip = false, InfJump = false, Fly = false,
     FreeCam = false, Fullbright = false, NoFog = false, ThirdPerson = false,
     InstantInteract = false, HitboxExpander = false, AntiVoid = false,
+    AntiSeats = false,
 }
 
 local Runtime = {
@@ -366,6 +371,7 @@ local Runtime = {
     activeTpOrigText = nil,
     isRefreshingFriends = false,
     muteAllActive = false,
+    adminAutoHopTriggered = false,
 }
 
 local QuickButtons = {}
@@ -388,8 +394,13 @@ local Modules = {
     flyAlignOri = nil,
     antiVoidConn = nil,
     lastSafeCFrame = nil,
+    lastDeathCFrame = nil,
+    antiSeatsConn = nil,
+    antiSeatsAddedConn = nil,
+    savedSeats = setmetatable({}, { __mode = "k" }),
     fpXRayConn = nil,
     invisicamConn = nil,
+    savedInvisicam = nil,
     thirdPersonConn = nil,
     transparentParts = {},
     deletedPartsMemory = {},
@@ -405,6 +416,7 @@ local Modules = {
     camPitch = 0,
     camPos = Vector3.zero,
     savedLighting = {},
+    fullbrightConn = nil,
     noFogConn = nil,
     savedFogLighting = {},
     savedAtmospheres = setmetatable({}, { __mode = "k" }),
@@ -428,6 +440,8 @@ local Modules = {
     sitAnimTrack = nil,
     playerCards = {},
     friendCards = {},
+    detectedAdmins = {},
+    activeAdminBanner = nil,
 }
 Modules.xrayRayParams.FilterType = Enum.RaycastFilterType.Exclude
 
@@ -445,6 +459,7 @@ local function unloadHub()
 
     if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer() end
     if State.AntiVoid and Funcs.toggleAntiVoid then Funcs.toggleAntiVoid(false) end
+    if State.AntiSeats and Funcs.toggleAntiSeats then Funcs.toggleAntiSeats(false) end
     if State.Invisicam and Funcs.toggleInvisicam then Funcs.toggleInvisicam(false) end
     if State.FPXRay and Funcs.toggleFPXRay then Funcs.toggleFPXRay(false) end
     if State.ESP and Funcs.toggleESP then Funcs.toggleESP(false) end
@@ -488,6 +503,7 @@ local function unloadHub()
     table.clear(Modules.cachedCharParts)
     table.clear(Modules.transparentParts)
     table.clear(Modules.deletedPartsMemory)
+    table.clear(Modules.detectedAdmins)
     table.clear(QuickButtons)
     table.clear(QuickButtonStrokes)
     table.clear(ToggleUpdaters)
@@ -545,7 +561,7 @@ end
 task.wait()
 
 -- ==========================================
--- ⚡ MÓDULO DE RENDIMIENTO, SESIÓN Y SERVER HOP (MEJOR PING)
+-- ⚡ MÓDULO DE RENDIMIENTO, SESIÓN, SERVER HOP Y DETECTOR DE ADMINS
 -- ==========================================
 do
     local SERVERS_FILE = "xcs_servers.json"
@@ -640,12 +656,12 @@ do
     end))
 
     function Funcs.performRejoin(btn)
-        local origText = btn.Text
-        btn.Text = "⏳ Reconectando..."
+        local origText = btn and btn.Text or ""
+        if btn then btn.Text = "⏳ Reconectando..." end
         local ok = pcall(function()
             Services.TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
         end)
-        if not ok then
+        if not ok and btn then
             btn.Text = "❌ No se pudo reconectar"
             task.wait(1.5)
             if btn and btn.Parent then btn.Text = origText end
@@ -711,12 +727,12 @@ do
     function Funcs.performServerHop(btn, mode)
         if Runtime.isHopping then return end
         Runtime.isHopping = true
-        local origText = btn.Text
+        local origText = btn and btn.Text or ""
         Runtime.activeTpBtn = btn
         Runtime.activeTpOrigText = origText
         local hopMode = mode or "BestPing"
         local apiOrder = (hopMode == "Asc") and "Asc" or "Desc"
-        btn.Text = "🔍 Buscando mejor ping..."
+        if btn then btn.Text = "🔍 Buscando mejor ping..." end
 
         task.spawn(function()
             local placeKey = tostring(game.PlaceId)
@@ -776,7 +792,7 @@ do
                     Modules.visitedStore[placeKey] = { [game.JobId] = true }
                     saveVisitedServers()
                     unvisited = validServers
-                    btn.Text = "🔄 Lista reiniciada..."
+                    if btn then btn.Text = "🔄 Lista reiniciada..." end
                     task.wait(0.35)
                 end
 
@@ -795,7 +811,9 @@ do
                     local pingTag = (chosen._cleanPing < 9999)
                         and (" • " .. math.floor(chosen._cleanPing) .. "ms")
                         or ""
-                    btn.Text = string.format("✅ Entrando (%d/%d%s)...", chosen.playing, chosen.maxPlayers, pingTag)
+                    if btn then
+                        btn.Text = string.format("✅ Entrando (%d/%d%s)...", chosen.playing, chosen.maxPlayers, pingTag)
+                    end
 
                     local tpOk = pcall(function()
                         Services.TeleportService:TeleportToPlaceInstance(game.PlaceId, chosen.id, LocalPlayer)
@@ -812,11 +830,163 @@ do
                 end
             end
 
-            btn.Text = "⚠️ Sin servidores"
-            task.wait(1.5)
-            if btn and btn.Parent then btn.Text = origText end
+            if btn then
+                btn.Text = "⚠️ Sin servidores"
+                task.wait(1.5)
+                if btn and btn.Parent then btn.Text = origText end
+            end
             Runtime.isHopping = false
         end)
+    end
+
+    -- ==========================================
+    -- 🚨 DETECTOR DE ADMINS / STAFF + AUTO-HOP
+    -- ==========================================
+    local STAFF_KEYWORDS = {
+        "admin", "mod", "staff", "dev", "owner", "creador",
+        "fundador", "helper", "support", "gm", "game master", "manager"
+    }
+    local STAFF_ATTRS = {
+        "IsAdmin", "Admin", "Moderator", "IsMod", "Staff", "IsStaff", "Developer", "IsDev"
+    }
+
+    local function isStaffRoleString(roleStr)
+        if not roleStr or roleStr == "" then return false end
+        local low = string.lower(tostring(roleStr))
+        for _, kw in ipairs(STAFF_KEYWORDS) do
+            if string.find(low, kw, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function showAdminAlertBanner(plr, reasonText, autoHopping)
+        if not UI.ScreenGui or not UI.ScreenGui.Parent then return end
+        if Modules.activeAdminBanner and Modules.activeAdminBanner.Parent then
+            Modules.activeAdminBanner:Destroy()
+            Modules.activeAdminBanner = nil
+        end
+
+        local banner = Stealth.New("Frame", UI.ScreenGui)
+        banner.AnchorPoint = Vector2.new(0.5, 0)
+        banner.Position = UDim2.new(0.5, 0, 0, 14)
+        banner.Size = UDim2.new(0, 290, 0, 44)
+        banner.BackgroundColor3 = THEME.BgMain
+        banner.BackgroundTransparency = 0.08
+        banner.ZIndex = 50
+        Stealth.New("UICorner", banner).CornerRadius = UDim.new(0, 9)
+        UI.applyNeonStroke(banner, THEME.AccentRed, 0.1, 1.6)
+        Modules.activeAdminBanner = banner
+
+        local titleLbl = Stealth.New("TextLabel", banner)
+        titleLbl.Size = UDim2.new(1, -34, 0, 18)
+        titleLbl.Position = UDim2.new(0, 10, 0, 4)
+        titleLbl.BackgroundTransparency = 1
+        titleLbl.Text = "🚨 ADMIN DETECTADO: " .. plr.DisplayName
+        titleLbl.TextColor3 = THEME.AccentRed
+        titleLbl.Font = Enum.Font.GothamBold
+        titleLbl.TextSize = 10
+        titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+        local subLbl = Stealth.New("TextLabel", banner)
+        subLbl.Size = UDim2.new(1, -34, 0, 16)
+        subLbl.Position = UDim2.new(0, 10, 0, 22)
+        subLbl.BackgroundTransparency = 1
+        subLbl.Text = autoHopping
+            and (reasonText .. " • Cambiando de sala...")
+            or (reasonText .. " (@" .. plr.Name .. ")")
+        subLbl.TextColor3 = THEME.TextMain
+        subLbl.Font = Enum.Font.GothamMedium
+        subLbl.TextSize = 9
+        subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        subLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+        local closeBtn = Stealth.New("TextButton", banner)
+        closeBtn.Size = UDim2.new(0, 20, 0, 20)
+        closeBtn.Position = UDim2.new(1, -26, 0.5, -10)
+        closeBtn.BackgroundColor3 = THEME.AccentRed
+        closeBtn.Text = "✕"
+        closeBtn.TextColor3 = THEME.TextMain
+        closeBtn.Font = Enum.Font.GothamBold
+        closeBtn.TextSize = 9
+        Stealth.New("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
+        closeBtn.MouseButton1Click:Connect(function()
+            if banner and banner.Parent then banner:Destroy() end
+        end)
+
+        task.delay(9, function()
+            if banner and banner.Parent then
+                banner:Destroy()
+            end
+        end)
+    end
+
+    function Funcs.checkPlayerAdmin(plr)
+        if not Config.AdminDetector or Runtime.hubUnloaded then return false end
+        if not plr or plr == LocalPlayer then return false end
+
+        task.spawn(function()
+            local isAdmin = false
+            local reason = ""
+
+            if game.CreatorType == Enum.CreatorType.User and plr.UserId == game.CreatorId then
+                isAdmin = true
+                reason = "Creador del Juego"
+            elseif game.CreatorType == Enum.CreatorType.Group and game.CreatorId > 0 then
+                local okRank, rank = pcall(function()
+                    return plr:GetRankInGroup(game.CreatorId)
+                end)
+                local okRole, role = pcall(function()
+                    return plr:GetRoleInGroup(game.CreatorId)
+                end)
+                local numRank = (okRank and tonumber(rank)) or 0
+                local strRole = (okRole and tostring(role)) or ""
+
+                if numRank >= 200 or isStaffRoleString(strRole) then
+                    isAdmin = true
+                    reason = (strRole ~= "" and strRole ~= "Guest")
+                        and ("Rango: " .. strRole .. " (" .. numRank .. ")")
+                        or ("Rango Grupo: " .. numRank)
+                end
+            end
+
+            if not isAdmin then
+                for _, attrName in ipairs(STAFF_ATTRS) do
+                    local val = plr:GetAttribute(attrName)
+                    if val == true or (type(val) == "string" and isStaffRoleString(val)) then
+                        isAdmin = true
+                        reason = "Atributo: " .. attrName
+                        break
+                    end
+                end
+            end
+
+            if isAdmin and Config.AdminDetector and not Runtime.hubUnloaded then
+                local alreadyNotified = Modules.detectedAdmins[plr.UserId]
+                Modules.detectedAdmins[plr.UserId] = reason
+
+                local shouldHop = (Config.AdminAutoHop == true) and not Runtime.adminAutoHopTriggered
+                if not alreadyNotified or shouldHop then
+                    showAdminAlertBanner(plr, reason, shouldHop)
+                end
+
+                if shouldHop then
+                    Runtime.adminAutoHopTriggered = true
+                    Funcs.performServerHop(nil, "BestPing")
+                end
+            end
+        end)
+    end
+
+    function Funcs.scanAllAdmins()
+        if not Config.AdminDetector then return end
+        for _, plr in ipairs(Services.Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                Funcs.checkPlayerAdmin(plr)
+            end
+        end
     end
 end
 
@@ -1057,7 +1227,101 @@ do
     end
 
     -- ==========================================
-    -- 🪑 SENTARSE / ORBITAR EN LA CABEZA DEL JUGADOR (ANIMACIÓN REPLICADA)
+    -- 🚫 ANTI-SILLAS DEL MAPA (SIN INTERFERIR CON HEAD)
+    -- ==========================================
+    local function disableMapSeat(obj)
+        if obj and (obj:IsA("Seat") or obj:IsA("VehicleSeat")) then
+            if Modules.savedSeats[obj] == nil then
+                Modules.savedSeats[obj] = obj.Disabled
+            end
+            obj.Disabled = true
+        end
+    end
+
+    function Funcs.toggleAntiSeats(state)
+        State.AntiSeats = state
+        Funcs.syncQuickBtnVisual("AntiSeats", state)
+
+        if state then
+            for _, obj in ipairs(Services.Workspace:GetDescendants()) do
+                disableMapSeat(obj)
+            end
+
+            Stealth.Disconnect(Modules.antiSeatsAddedConn)
+            Modules.antiSeatsAddedConn = Services.Workspace.DescendantAdded:Connect(function(obj)
+                if State.AntiSeats and not Runtime.hubUnloaded then
+                    disableMapSeat(obj)
+                end
+            end)
+
+            Stealth.Disconnect(Modules.antiSeatsConn)
+            Modules.antiSeatsConn = Services.RunService.Stepped:Connect(function()
+                if not State.AntiSeats or Runtime.hubUnloaded then return end
+                if Runtime.attachedPlayer then return end
+                local char = LocalPlayer.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if hum and (hum.Sit or hum.SeatPart ~= nil) then
+                    hum.Sit = false
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end)
+        else
+            Stealth.Disconnect(Modules.antiSeatsConn)
+            Modules.antiSeatsConn = nil
+            Stealth.Disconnect(Modules.antiSeatsAddedConn)
+            Modules.antiSeatsAddedConn = nil
+
+            for seat, origDisabled in pairs(Modules.savedSeats) do
+                if seat and seat.Parent then
+                    pcall(function() seat.Disabled = origDisabled end)
+                end
+            end
+            Modules.savedSeats = setmetatable({}, { __mode = "k" })
+        end
+    end
+
+    -- ==========================================
+    -- 💀 REGISTRO DE MUERTE Y RETORNO INSTANTÁNEO
+    -- ==========================================
+    function Funcs.bindCharacterDeathTracker(char)
+        Stealth.Disconnect(Modules.deathTrackConn)
+        Modules.deathTrackConn = nil
+        if not char then return end
+
+        local hum = char:WaitForChild("Humanoid", 5)
+        if not hum then return end
+
+        Modules.deathTrackConn = hum.Died:Connect(function()
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                Modules.lastDeathCFrame = hrp.CFrame
+            end
+            if Runtime.attachedPlayer and Funcs.detachPlayer then
+                Funcs.detachPlayer()
+            end
+        end)
+    end
+
+    if LocalPlayer.Character then
+        Funcs.bindCharacterDeathTracker(LocalPlayer.Character)
+    end
+
+    function Funcs.returnToDeathLocation(btn)
+        if not Modules.lastDeathCFrame then
+            if btn then
+                local orig = btn.Text
+                btn.Text = "⚠️ Aún no has muerto"
+                task.delay(1.4, function()
+                    if btn and btn.Parent then btn.Text = orig end
+                end)
+            end
+            return
+        end
+        Funcs.SafeTeleport(Modules.lastDeathCFrame + Vector3.new(0, 2.5, 0))
+    end
+
+    -- ==========================================
+    -- 🪑 SENTARSE / ORBITAR EN LA CABEZA DEL JUGADOR (ANIMACIÓN REPLICADA + AUTO-DESMONTE)
     -- ==========================================
     local function setLocalAttachCollision(disableCollide)
         local char = LocalPlayer.Character
@@ -1147,7 +1411,7 @@ do
         end
     end
 
-    function Funcs.detachPlayer()
+    function Funcs.detachPlayer(withJumpHop)
         Runtime.attachedPlayer = nil
         Stealth.Disconnect(Modules.attachConn)
         Modules.attachConn = nil
@@ -1157,13 +1421,14 @@ do
         local char = LocalPlayer.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hum then
+        if hum and hum.Health > 0 then
             hum.PlatformStand = false
             hum.Sit = false
-            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            hum:ChangeState(withJumpHop and Enum.HumanoidStateType.Jumping or Enum.HumanoidStateType.GettingUp)
         end
-        if hrp then
-            hrp.AssemblyLinearVelocity = Vector3.zero
+        if hrp and hum and hum.Health > 0 then
+            local jumpBoost = withJumpHop and math.max(35, hum.JumpPower or 50) or 0
+            hrp.AssemblyLinearVelocity = Vector3.new(0, jumpBoost, 0)
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.CFrame = hrp.CFrame + Vector3.new(0, 1.5, 0)
         end
@@ -1172,7 +1437,7 @@ do
 
     function Funcs.attachToPlayer(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer or Runtime.attachedPlayer == targetPlayer then
-            Funcs.detachPlayer()
+            Funcs.detachPlayer(false)
             return
         end
 
@@ -1188,32 +1453,35 @@ do
 
         Modules.attachConn = Services.RunService.Heartbeat:Connect(function(dt)
             if not Runtime.attachedPlayer or Runtime.hubUnloaded then
-                Funcs.detachPlayer()
+                Funcs.detachPlayer(false)
+                return
+            end
+
+            local myChar = LocalPlayer.Character
+            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+
+            -- Auto-soltar si tu personaje muere
+            if not myChar or not myHrp or not myHum or myHum.Health <= 0 then
+                Funcs.detachPlayer(false)
                 return
             end
 
             local targetRig = Funcs.getPlayerRig(Runtime.attachedPlayer)
             local targetHead = targetRig and (targetRig:FindFirstChild("Head") or targetRig:FindFirstChild("UpperTorso") or targetRig:FindFirstChild("HumanoidRootPart"))
-            local myChar = LocalPlayer.Character
-            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
-            local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-
-            if not targetHead or not myHrp or not myHum or myHum.Health <= 0 then return end
+            if not targetHead then return end
 
             if myChar ~= lastCharRef then
                 lastCharRef = myChar
                 cleanupSitAnimation()
             end
 
-            -- Mantener PlatformStand apagado y Sit encendido para replicar la pose sentada a todos
             if myHum.PlatformStand then myHum.PlatformStand = false end
             if not myHum.Sit then myHum.Sit = true end
             ensureSitAnimationPlaying(myChar, myHum)
             setLocalAttachCollision(true)
 
-            -- Al estar sentado, la cadera (base del HumanoidRootPart) apoya directo sobre la coronilla
             local sitSeatOffset = (targetHead.Size.Y * 0.5) + (myHrp.Size.Y * 0.5) + 0.22
-
             local targetVel = targetHead.AssemblyLinearVelocity
             local pingLead = targetVel * 0.032
 
@@ -1285,10 +1553,22 @@ do
         end
     end
 
+    -- ==========================================
+    -- 👁️ INVISICAM CON RESTAURACIÓN DE ZOOM ORIGINAL
+    -- ==========================================
     function Funcs.toggleInvisicam(state)
         State.Invisicam = state
         Funcs.syncQuickBtnVisual("Invisicam", state)
         if state then
+            if not Modules.savedInvisicam then
+                pcall(function()
+                    Modules.savedInvisicam = {
+                        OcclusionMode = LocalPlayer.DevCameraOcclusionMode,
+                        MaxZoom = LocalPlayer.CameraMaxZoomDistance,
+                        MinZoom = LocalPlayer.CameraMinZoomDistance,
+                    }
+                end)
+            end
             pcall(function()
                 LocalPlayer.DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Invisicam
                 LocalPlayer.CameraMaxZoomDistance = 400
@@ -1301,15 +1581,25 @@ do
                     if LocalPlayer.CameraMaxZoomDistance < 400 then
                         LocalPlayer.CameraMaxZoomDistance = 400
                     end
+                    if LocalPlayer.DevCameraOcclusionMode ~= Enum.DevCameraOcclusionMode.Invisicam then
+                        LocalPlayer.DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Invisicam
+                    end
                 end)
             end)
         else
-            pcall(function()
-                LocalPlayer.DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Zoom
-                LocalPlayer.CameraMaxZoomDistance = 15
-            end)
             Stealth.Disconnect(Modules.invisicamConn)
             Modules.invisicamConn = nil
+            local saved = Modules.savedInvisicam
+            Modules.savedInvisicam = nil
+            pcall(function()
+                if saved then
+                    LocalPlayer.DevCameraOcclusionMode = saved.OcclusionMode
+                    LocalPlayer.CameraMaxZoomDistance = saved.MaxZoom
+                    LocalPlayer.CameraMinZoomDistance = saved.MinZoom
+                else
+                    LocalPlayer.DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Zoom
+                end
+            end)
         end
     end
 
@@ -1750,6 +2040,14 @@ do
         Modules.espCharConns[plr] = plr.CharacterAdded:Connect(function(char)
             Funcs.rebuildXRayFilter()
             task.wait(0.15)
+            -- Seguir automáticamente al jugador especteado al reaparecer
+            if Runtime.spectatingPlayer == plr then
+                local cam = Services.Workspace.CurrentCamera
+                local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 3)
+                if hum and cam then
+                    cam.CameraSubject = hum
+                end
+            end
             if State.ESP then
                 local isMate = (Config.ESPIgnoreTeams ~= true) and Funcs.isPlayerTeammate(plr)
                 if Funcs.shouldTrackPlayerESP(plr) then
@@ -1795,6 +2093,15 @@ do
             end
             if State.HitboxExpander then
                 Funcs.refreshAllHitboxes()
+            end
+            -- Mantener cámara sincronizada con el jugador especteado
+            if Runtime.spectatingPlayer then
+                local cam = Services.Workspace.CurrentCamera
+                local rig = Funcs.getPlayerRig(Runtime.spectatingPlayer)
+                local hum = rig and rig:FindFirstChildOfClass("Humanoid")
+                if cam and hum and cam.CameraSubject ~= hum then
+                    cam.CameraSubject = hum
+                end
             end
             task.wait(0.18)
         end
@@ -1874,6 +2181,23 @@ do
     function Funcs.toggleDeleteMode(state)
         State.DeleteMode = state
         Funcs.syncQuickBtnVisual("DeleteMode", state)
+    end
+
+    function Funcs.UndoLastDelete(btn)
+        local last = table.remove(Modules.deletedPartsMemory)
+        while last and (not last.part or not last.part.Parent) do
+            last = table.remove(Modules.deletedPartsMemory)
+        end
+        if last and last.part and last.part.Parent then
+            last.part.Transparency = last.trans
+            last.part.CanCollide = last.collide
+        elseif btn then
+            local orig = btn.Text
+            btn.Text = "⚠️ Nada que deshacer"
+            task.delay(1.2, function()
+                if btn and btn.Parent then btn.Text = orig end
+            end)
+        end
     end
 
     function Funcs.RestoreMap()
@@ -2004,6 +2328,18 @@ do
         end
     end
 
+    -- ==========================================
+    -- ☀️ FULLBRIGHT PERSISTENTE (ANTI-CICLO DÍA/NOCHE)
+    -- ==========================================
+    local function applyFullbrightValues()
+        Services.Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+        Services.Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+        Services.Lighting.Brightness = 2
+        Services.Lighting.ClockTime = 12
+        Services.Lighting.FogEnd = 1000000
+        Services.Lighting.GlobalShadows = false
+    end
+
     function Funcs.toggleFullbright(state)
         State.Fullbright = state
         Funcs.syncQuickBtnVisual("Fullbright", state)
@@ -2016,19 +2352,25 @@ do
                 FogEnd = Services.Lighting.FogEnd,
                 GlobalShadows = Services.Lighting.GlobalShadows,
             }
-            Services.Lighting.Ambient = Color3.fromRGB(255, 255, 255)
-            Services.Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
-            Services.Lighting.Brightness = 2
-            Services.Lighting.ClockTime = 12
-            Services.Lighting.FogEnd = 1000000
-            Services.Lighting.GlobalShadows = false
-        elseif Modules.savedLighting.Ambient then
-            Services.Lighting.Ambient = Modules.savedLighting.Ambient
-            Services.Lighting.OutdoorAmbient = Modules.savedLighting.OutdoorAmbient
-            Services.Lighting.Brightness = Modules.savedLighting.Brightness
-            Services.Lighting.ClockTime = Modules.savedLighting.ClockTime
-            Services.Lighting.FogEnd = (Config.FPSBooster or State.NoFog) and 9e9 or Modules.savedLighting.FogEnd
-            Services.Lighting.GlobalShadows = Config.FPSBooster and false or Modules.savedLighting.GlobalShadows
+            applyFullbrightValues()
+
+            Stealth.Disconnect(Modules.fullbrightConn)
+            Modules.fullbrightConn = Services.RunService.RenderStepped:Connect(function()
+                if not State.Fullbright or Runtime.hubUnloaded then return end
+                applyFullbrightValues()
+            end)
+        else
+            Stealth.Disconnect(Modules.fullbrightConn)
+            Modules.fullbrightConn = nil
+
+            if Modules.savedLighting.Ambient then
+                Services.Lighting.Ambient = Modules.savedLighting.Ambient
+                Services.Lighting.OutdoorAmbient = Modules.savedLighting.OutdoorAmbient
+                Services.Lighting.Brightness = Modules.savedLighting.Brightness
+                Services.Lighting.ClockTime = Modules.savedLighting.ClockTime
+                Services.Lighting.FogEnd = (Config.FPSBooster or State.NoFog) and 9e9 or Modules.savedLighting.FogEnd
+                Services.Lighting.GlobalShadows = Config.FPSBooster and false or Modules.savedLighting.GlobalShadows
+            end
         end
     end
 
@@ -2063,7 +2405,7 @@ do
         if state then
             cleanupFlyPhysics()
             if State.FreeCam and Funcs.toggleFreeCam then Funcs.setFeatureState("FreeCam", false) end
-            if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer() end
+            if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer(false) end
 
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -2205,7 +2547,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.1"
+    header.Text = "   ◈ xcs Hub  v3.7.2"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -2728,13 +3070,15 @@ local TabConfig  = UI.CreateTab("Ajust.", "⚙️")
 
 do
     TabMove:AddSection("Desplazamiento")
-    TabMove:AddToggle({ Key = "Fly",      Icon = "🕊️", Title = "Fly (Vuelo)",              Callback = Funcs.toggleFly })
-    TabMove:AddToggle({ Key = "Noclip",   Icon = "👻", Title = "Noclip (Atravesar)",       Callback = Funcs.toggleNoclip })
-    TabMove:AddToggle({ Key = "InfJump",  Icon = "⚡", Title = "Infinite Jump",            Callback = Funcs.toggleInfJump })
-    TabMove:AddToggle({ Key = "AntiVoid", Icon = "🛡️", Title = "Anti-Void (Evitar Caída)", Callback = Funcs.toggleAntiVoid })
+    TabMove:AddToggle({ Key = "Fly",       Icon = "🕊️", Title = "Fly (Vuelo)",              Callback = Funcs.toggleFly })
+    TabMove:AddToggle({ Key = "Noclip",    Icon = "👻", Title = "Noclip (Atravesar)",       Callback = Funcs.toggleNoclip })
+    TabMove:AddToggle({ Key = "InfJump",   Icon = "⚡", Title = "Infinite Jump",            Callback = Funcs.toggleInfJump })
+    TabMove:AddToggle({ Key = "AntiVoid",  Icon = "🛡️", Title = "Anti-Void (Evitar Caída)", Callback = Funcs.toggleAntiVoid })
+    TabMove:AddToggle({ Key = "AntiSeats", Icon = "🚫", Title = "Anti-Sillas del Mapa",     Callback = Funcs.toggleAntiSeats })
     if isTouchDevice then
         TabMove:AddToggle({ Key = "TPS", Icon = "📍", Title = "TPS (Toque en mapa)", Callback = function(v) State.TPS = v end })
     end
+    TabMove:AddButton({ Title = "💀 Volver donde morí", Callback = Funcs.returnToDeathLocation })
 
     TabMove:AddSection("Velocidades")
     Controls.flySlider = TabMove:AddSlider({
@@ -2989,6 +3333,7 @@ do
     TabVisuals:AddSection("Interacción y Mapa")
     TabVisuals:AddToggle({ Key = "InstantInteract", Icon = "⚡", Title = "Interactuar sin Espera", Callback = Funcs.toggleInstantInteract })
     TabVisuals:AddToggle({ Key = "DeleteMode",      Icon = "🗑️", Title = "Borrador de Paredes",    Callback = Funcs.toggleDeleteMode })
+    TabVisuals:AddButton({ Title = "↩️ Deshacer último borrado",   Callback = Funcs.UndoLastDelete })
     TabVisuals:AddButton({ Title = "♻️ Restaurar Paredes Borradas", Callback = Funcs.RestoreMap })
 end
 
@@ -3049,7 +3394,6 @@ do
     local SelfSpecBtn, selfSpecStroke = makeSpecNavBtn("🏠 Mi Cámara", UDim2.new(0, 32, 0, 0), UDim2.new(1, -64, 1, 0))
     local NextSpecBtn, nextSpecStroke = makeSpecNavBtn("▶", UDim2.new(1, -28, 0, 0),    UDim2.new(0, 28, 1, 0))
 
-    -- Barra de control de Sentarse / Orbitar en Cabeza
     local AttachBar = Stealth.New("Frame", TabPlayers.Page)
     AttachBar.Size = UDim2.new(1, 0, 0, 24)
     AttachBar.BackgroundTransparency = 1
@@ -3276,7 +3620,7 @@ do
 
     DetachBtn.MouseButton1Click:Connect(function()
         if Runtime.attachedPlayer then
-            Funcs.detachPlayer()
+            Funcs.detachPlayer(false)
         end
     end)
 
@@ -3880,18 +4224,42 @@ end
 task.wait()
 
 -- ==========================================
--- ⚙️ PASO 5 DE CARGA: PESTAÑA 4 (AJUSTES, PERFILES Y KEYBINDS)
+-- ⚙️ PASO 5 DE CARGA: PESTAÑA 4 (AJUSTES, ADMIN DETECTOR, PERFILES Y KEYBINDS)
 -- ==========================================
 do
-    TabConfig:AddSection("Sesión y Rendimiento")
+    TabConfig:AddSection("Sesión y Seguridad")
 
     Controls.antiAfkToggle = TabConfig:AddToggle({
         Icon = "🛡️", Title = "Anti-AFK (Evitar Kick)", Default = Config.AntiAFK ~= false,
         Callback = function(v) Config.AntiAFK = v; saveStore() end
     })
 
+    Controls.adminDetectorToggle = TabConfig:AddToggle({
+        Icon = "🚨", Title = "Detector de Admins / Staff", Default = Config.AdminDetector ~= false,
+        Callback = function(v)
+            Config.AdminDetector = v
+            saveStore()
+            if v then
+                Runtime.adminAutoHopTriggered = false
+                Funcs.scanAllAdmins()
+            end
+        end
+    })
+
+    Controls.adminAutoHopToggle = TabConfig:AddToggle({
+        Icon = "⚡", Title = "Auto-Hop si entra Admin", Default = Config.AdminAutoHop == true,
+        Callback = function(v)
+            Config.AdminAutoHop = v
+            saveStore()
+            if v and Config.AdminDetector then
+                Runtime.adminAutoHopTriggered = false
+                Funcs.scanAllAdmins()
+            end
+        end
+    })
+
     Controls.fpsBoosterToggle = TabConfig:AddToggle({
-        Icon = "⚡", Title = "FPS Booster (Optimizar Gráficos)", Default = Config.FPSBooster == true,
+        Icon = "🚀", Title = "FPS Booster (Optimizar Gráficos)", Default = Config.FPSBooster == true,
         Callback = Funcs.toggleFPSBooster
     })
 
@@ -3978,6 +4346,8 @@ do
         Controls.hitboxSizeSlider.Set(Config.HitboxSize or 8)
         Controls.hitboxTransSlider.Set(Config.HitboxTransparency or 0.70)
         Controls.antiAfkToggle.Set(Config.AntiAFK ~= false, true)
+        Controls.adminDetectorToggle.Set(Config.AdminDetector ~= false, true)
+        Controls.adminAutoHopToggle.Set(Config.AdminAutoHop == true, true)
         Controls.fpsBoosterToggle.Set(Config.FPSBooster == true, false)
         Controls.lockButtonsToggle.Set(Config.LockButtons == true, true)
         Controls.espEnemiesToggle.Set(Config.ESPEnemies ~= false, true)
@@ -4038,6 +4408,7 @@ do
         {Key = "Noclip",          Label = "Botón Noclip (NOC)"},
         {Key = "InfJump",         Label = "Botón Inf Jump (JMP)"},
         {Key = "AntiVoid",        Label = "Botón Anti-Void (AVD)"},
+        {Key = "AntiSeats",       Label = "Botón Anti-Sillas (SIT)"},
         {Key = "Fly",             Label = "Botón Fly (FLY)"},
         {Key = "FreeCam",         Label = "Botón Free Cam (CAM)"},
         {Key = "Fullbright",      Label = "Botón Fullbright (LGT)"},
@@ -4063,19 +4434,20 @@ do
 
     TabConfig:AddSection("Atajos de Teclado (PC) — ✕ para quitar")
     local keybindSpecs = {
-        {Title = "Tecla TP (PC)",     KeyName = "Teleport", DesktopOnly = true},
-        {Title = "Tecla Invisicam",   KeyName = "Invisicam"},
-        {Title = "Tecla Noclip",      KeyName = "Noclip"},
-        {Title = "Tecla Anti-Void",   KeyName = "AntiVoid"},
-        {Title = "Tecla Fly",         KeyName = "Fly"},
-        {Title = "Tecla Free Cam",    KeyName = "FreeCam"},
-        {Title = "Tecla Fullbright",  KeyName = "Fullbright"},
-        {Title = "Tecla Anti-Niebla", KeyName = "NoFog"},
-        {Title = "Tecla X-Ray",       KeyName = "XRay"},
-        {Title = "Tecla ESP",         KeyName = "ESP"},
-        {Title = "Tecla Inf Jump",    KeyName = "InfJump"},
-        {Title = "Tecla Borrador",    KeyName = "Delete"},
-        {Title = "Tecla Restaurar",   KeyName = "Restore"},
+        {Title = "Tecla TP (PC)",      KeyName = "Teleport", DesktopOnly = true},
+        {Title = "Tecla Invisicam",    KeyName = "Invisicam"},
+        {Title = "Tecla Noclip",       KeyName = "Noclip"},
+        {Title = "Tecla Anti-Void",    KeyName = "AntiVoid"},
+        {Title = "Tecla Anti-Sillas",  KeyName = "AntiSeats"},
+        {Title = "Tecla Fly",          KeyName = "Fly"},
+        {Title = "Tecla Free Cam",     KeyName = "FreeCam"},
+        {Title = "Tecla Fullbright",   KeyName = "Fullbright"},
+        {Title = "Tecla Anti-Niebla",  KeyName = "NoFog"},
+        {Title = "Tecla X-Ray",        KeyName = "XRay"},
+        {Title = "Tecla ESP",          KeyName = "ESP"},
+        {Title = "Tecla Inf Jump",     KeyName = "InfJump"},
+        {Title = "Tecla Borrador",     KeyName = "Delete"},
+        {Title = "Tecla Restaurar",    KeyName = "Restore"},
     }
 
     for _, kb in ipairs(keybindSpecs) do
@@ -4222,6 +4594,7 @@ do
     createQuickBtn("Noclip",          "NOC", function() Funcs.setFeatureState("Noclip",          not State.Noclip) end)
     createQuickBtn("InfJump",         "JMP", function() Funcs.setFeatureState("InfJump",         not State.InfJump) end)
     createQuickBtn("AntiVoid",        "AVD", function() Funcs.setFeatureState("AntiVoid",        not State.AntiVoid) end)
+    createQuickBtn("AntiSeats",       "SIT", function() Funcs.setFeatureState("AntiSeats",       not State.AntiSeats) end)
     createQuickBtn("Fly",             "FLY", function() Funcs.setFeatureState("Fly",             not State.Fly) end)
     createQuickBtn("FreeCam",         "CAM", function() Funcs.setFeatureState("FreeCam",         not State.FreeCam) end)
     createQuickBtn("Fullbright",      "LGT", function() Funcs.setFeatureState("Fullbright",      not State.Fullbright) end)
@@ -4345,8 +4718,13 @@ do
         Funcs.SafeTeleport(CFrame.new(targetPos) * hrp.CFrame.Rotation)
     end
 
+    -- Salto: desmonta si estás en HEAD con impulso, o ejecuta InfJump
     HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
-        if State.InfJump and not Runtime.attachedPlayer then
+        if Runtime.attachedPlayer then
+            Funcs.detachPlayer(true)
+            return
+        end
+        if State.InfJump then
             local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
             if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
         end
@@ -4364,6 +4742,7 @@ do
             if isKeyMatch(codeName, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
             if isKeyMatch(codeName, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
             if isKeyMatch(codeName, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
+            if isKeyMatch(codeName, kb.AntiSeats)  then Funcs.setFeatureState("AntiSeats",  not State.AntiSeats) end
             if isKeyMatch(codeName, kb.Fly)        then Funcs.setFeatureState("Fly",        not State.Fly) end
             if isKeyMatch(codeName, kb.FreeCam)    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
             if isKeyMatch(codeName, kb.Fullbright) then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
@@ -4442,11 +4821,12 @@ do
         Funcs.setupPlayerTracker(plr)
         Funcs.createPlayerRow(plr)
         Funcs.rebuildXRayFilter()
+        Funcs.checkPlayerAdmin(plr)
     end))
 
     HubMaid:GiveTask(Services.Players.PlayerRemoving:Connect(function(plr)
         if Runtime.spectatingPlayer == plr then Funcs.resetSpectate() end
-        if Runtime.attachedPlayer == plr then Funcs.detachPlayer() end
+        if Runtime.attachedPlayer == plr then Funcs.detachPlayer(false) end
         if Modules.espCharConns[plr] then Stealth.Disconnect(Modules.espCharConns[plr]); Modules.espCharConns[plr] = nil end
         if Modules.muteCharConns[plr] then Stealth.Disconnect(Modules.muteCharConns[plr]); Modules.muteCharConns[plr] = nil end
         Funcs.removeESPEntry(plr)
@@ -4460,9 +4840,11 @@ do
     HubMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(function(char)
         task.wait(0.3)
         Funcs.cacheCharacterParts(char)
+        Funcs.bindCharacterDeathTracker(char)
         Funcs.rebuildXRayFilter()
         if State.Noclip      then Funcs.toggleNoclip(true) end
         if State.AntiVoid    then Funcs.toggleAntiVoid(true) end
+        if State.AntiSeats   then Funcs.toggleAntiSeats(true) end
         if State.Invisicam   then Funcs.toggleInvisicam(true) end
         if State.FPXRay      then Funcs.toggleFPXRay(true) end
         if State.Fullbright  then Funcs.toggleFullbright(true) end
@@ -4474,6 +4856,10 @@ end
 
 if Config.FPSBooster then
     Funcs.toggleFPSBooster(true)
+end
+
+if Config.AdminDetector ~= false then
+    Funcs.scanAllAdmins()
 end
 
 UI.selectTab("Mov.")
