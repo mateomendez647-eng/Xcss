@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.0 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + No-Fog + Head Attach/Orbit
+-- HUB: xcs (Neon Glass v3.7.1 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + No-Fog + Head Sit/Orbit
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -424,6 +424,8 @@ local Modules = {
     originalHitboxProps = setmetatable({}, { __mode = "k" }),
     attachConn = nil,
     attachOrigCollide = setmetatable({}, { __mode = "k" }),
+    sitAnimInstance = nil,
+    sitAnimTrack = nil,
     playerCards = {},
     friendCards = {},
 }
@@ -819,7 +821,7 @@ do
 end
 
 -- ==========================================
--- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP, HITBOX Y HEAD ATTACH)
+-- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP, HITBOX Y HEAD SIT)
 -- ==========================================
 do
     function Funcs.rebuildXRayFilter()
@@ -842,7 +844,7 @@ do
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hrp then return end
 
-        if hum and hum.Sit then
+        if hum and hum.Sit and not Runtime.attachedPlayer then
             hum.Sit = false
         end
 
@@ -1025,17 +1027,14 @@ do
                 local voidLimit = Services.Workspace.FallenPartsDestroyHeight
                 if voidLimit ~= voidLimit then voidLimit = -500 end
 
-                -- Guardar posición segura cuando toca suelo firme
                 if hum.FloorMaterial ~= Enum.Material.Air and hrp.Position.Y > (voidLimit + 20) then
                     Modules.lastSafeCFrame = hrp.CFrame
                 end
 
-                -- Rescate antes de tocar el umbral de destrucción
                 if hrp.Position.Y <= (voidLimit + 14) then
                     if Modules.lastSafeCFrame then
                         Funcs.SafeTeleport(Modules.lastSafeCFrame + Vector3.new(0, 3.5, 0))
                     else
-                        -- Plataforma de emergencia si nunca tocó suelo
                         local plat = Stealth.New("Part", Services.Workspace)
                         plat.Size = Vector3.new(14, 1, 14)
                         plat.Anchored = true
@@ -1058,7 +1057,7 @@ do
     end
 
     -- ==========================================
-    -- 🧲 PEGARSE / ORBITAR EN LA CABEZA DEL JUGADOR (SIN FLOTAR EN SU VISTA)
+    -- 🪑 SENTARSE / ORBITAR EN LA CABEZA DEL JUGADOR (ANIMACIÓN REPLICADA)
     -- ==========================================
     local function setLocalAttachCollision(disableCollide)
         local char = LocalPlayer.Character
@@ -1080,15 +1079,71 @@ do
         end
     end
 
-    local function stopFreefallAnimations(hum)
-        if not hum then return end
-        local animator = hum:FindFirstChildOfClass("Animator")
-        if not animator then return end
-        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-            local n = string.lower(track.Name)
-            if string.find(n, "fall") or string.find(n, "jump") or string.find(n, "swim") then
-                track:Stop(0)
+    local function getSitAnimationId(char, hum)
+        if char then
+            local animate = char:FindFirstChild("Animate")
+            if animate then
+                local sitFolder = animate:FindFirstChild("sit")
+                if sitFolder then
+                    local animObj = sitFolder:FindFirstChildOfClass("Animation")
+                    if animObj and animObj.AnimationId ~= "" then
+                        return animObj.AnimationId
+                    end
+                end
             end
+        end
+        if hum and hum.RigType == Enum.HumanoidRigType.R6 then
+            return "rbxassetid://178130996"
+        end
+        return "rbxassetid://2506281703"
+    end
+
+    local function cleanupSitAnimation()
+        if Modules.sitAnimTrack then
+            pcall(function() Modules.sitAnimTrack:Stop(0.1) end)
+            Modules.sitAnimTrack = nil
+        end
+        if Modules.sitAnimInstance then
+            pcall(function() Modules.sitAnimInstance:Destroy() end)
+            Modules.sitAnimInstance = nil
+        end
+    end
+
+    local function ensureSitAnimationPlaying(char, hum)
+        if not char or not hum then return end
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then
+            animator = Instance.new("Animator")
+            animator.Parent = hum
+        end
+
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if track ~= Modules.sitAnimTrack then
+                local n = string.lower(track.Name)
+                if string.find(n, "fall") or string.find(n, "jump") or string.find(n, "swim") or string.find(n, "walk") or string.find(n, "run") then
+                    track:Stop(0)
+                end
+            end
+        end
+
+        if not Modules.sitAnimTrack then
+            local animInst = Instance.new("Animation")
+            animInst.AnimationId = getSitAnimationId(char, hum)
+            Modules.sitAnimInstance = animInst
+
+            local ok, track = pcall(function()
+                return animator:LoadAnimation(animInst)
+            end)
+            if ok and track then
+                track.Priority = Enum.AnimationPriority.Action
+                track.Looped = true
+                track:Play(0.15)
+                Modules.sitAnimTrack = track
+            end
+        elseif not Modules.sitAnimTrack.IsPlaying then
+            pcall(function()
+                Modules.sitAnimTrack:Play(0.1)
+            end)
         end
     end
 
@@ -1096,6 +1151,7 @@ do
         Runtime.attachedPlayer = nil
         Stealth.Disconnect(Modules.attachConn)
         Modules.attachConn = nil
+        cleanupSitAnimation()
         setLocalAttachCollision(false)
 
         local char = LocalPlayer.Character
@@ -1103,11 +1159,13 @@ do
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         if hum then
             hum.PlatformStand = false
+            hum.Sit = false
             hum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
         if hrp then
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = hrp.CFrame + Vector3.new(0, 1.5, 0)
         end
         if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
     end
@@ -1123,8 +1181,11 @@ do
 
         Runtime.attachedPlayer = targetPlayer
         Stealth.Disconnect(Modules.attachConn)
+        cleanupSitAnimation()
 
         local orbitAngle = 0
+        local lastCharRef = nil
+
         Modules.attachConn = Services.RunService.Heartbeat:Connect(function(dt)
             if not Runtime.attachedPlayer or Runtime.hubUnloaded then
                 Funcs.detachPlayer()
@@ -1139,17 +1200,20 @@ do
 
             if not targetHead or not myHrp or not myHum or myHum.Health <= 0 then return end
 
-            -- Evitar animación de caída flotando y colisiones que empujen al objetivo
-            myHum.PlatformStand = true
-            stopFreefallAnimations(myHum)
+            if myChar ~= lastCharRef then
+                lastCharRef = myChar
+                cleanupSitAnimation()
+            end
+
+            -- Mantener PlatformStand apagado y Sit encendido para replicar la pose sentada a todos
+            if myHum.PlatformStand then myHum.PlatformStand = false end
+            if not myHum.Sit then myHum.Sit = true end
+            ensureSitAnimationPlaying(myChar, myHum)
             setLocalAttachCollision(true)
 
-            -- Calcular altura exacta desde la suela de tus pies hasta la coronilla de su cabeza
-            local hipH = (myHum.RigType == Enum.HumanoidRigType.R6) and 2 or myHum.HipHeight
-            local footOffset = (myHrp.Size.Y * 0.5) + hipH
-            local headCrownOffset = (targetHead.Size.Y * 0.5) + footOffset - 0.12
+            -- Al estar sentado, la cadera (base del HumanoidRootPart) apoya directo sobre la coronilla
+            local sitSeatOffset = (targetHead.Size.Y * 0.5) + (myHrp.Size.Y * 0.5) + 0.22
 
-            -- Compensación ligera de velocidad para que el servidor replique pegado a su cabeza
             local targetVel = targetHead.AssemblyLinearVelocity
             local pingLead = targetVel * 0.032
 
@@ -1159,14 +1223,13 @@ do
                 local radius = 3.0
                 local ox = math.cos(orbitAngle) * radius
                 local oz = math.sin(orbitAngle) * radius
-                local orbitPos = targetHead.Position + Vector3.new(ox, headCrownOffset + 0.6, oz) + pingLead
+                local orbitPos = targetHead.Position + Vector3.new(ox, sitSeatOffset + 0.5, oz) + pingLead
                 local lookAtPos = Vector3.new(targetHead.Position.X, orbitPos.Y, targetHead.Position.Z)
                 finalCFrame = CFrame.lookAt(orbitPos, lookAtPos)
             else
-                -- Extraer solo rotación horizontal (Yaw) para mantener tu avatar derecho sobre su cabeza
                 local _, targetYaw, _ = targetHead.CFrame:ToEulerAnglesYXZ()
-                local gluedPos = targetHead.Position + Vector3.new(0, headCrownOffset, 0) + pingLead
-                finalCFrame = CFrame.new(gluedPos) * CFrame.Angles(0, targetYaw, 0)
+                local baseCF = CFrame.new(targetHead.Position + pingLead) * CFrame.Angles(0, targetYaw, 0)
+                finalCFrame = baseCF * CFrame.new(0, sitSeatOffset, 0.12)
             end
 
             myHrp.CFrame = finalCFrame
@@ -1526,7 +1589,6 @@ do
                     end
 
                     if adornee and not seenAdornees[adornee] then
-                        -- Ignorar prompts que pertenezcan a jugadores
                         local ownerChar = adornee:IsA("Model") and adornee or adornee:FindFirstAncestorOfClass("Model")
                         if not (ownerChar and Services.Players:GetPlayerFromCharacter(ownerChar)) then
                             local _, part = getRigParts(adornee)
@@ -2143,7 +2205,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.0"
+    header.Text = "   ◈ xcs Hub  v3.7.1"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -2666,9 +2728,9 @@ local TabConfig  = UI.CreateTab("Ajust.", "⚙️")
 
 do
     TabMove:AddSection("Desplazamiento")
-    TabMove:AddToggle({ Key = "Fly",      Icon = "🕊️", Title = "Fly (Vuelo)",         Callback = Funcs.toggleFly })
-    TabMove:AddToggle({ Key = "Noclip",   Icon = "👻", Title = "Noclip (Atravesar)",  Callback = Funcs.toggleNoclip })
-    TabMove:AddToggle({ Key = "InfJump",  Icon = "⚡", Title = "Infinite Jump",       Callback = Funcs.toggleInfJump })
+    TabMove:AddToggle({ Key = "Fly",      Icon = "🕊️", Title = "Fly (Vuelo)",              Callback = Funcs.toggleFly })
+    TabMove:AddToggle({ Key = "Noclip",   Icon = "👻", Title = "Noclip (Atravesar)",       Callback = Funcs.toggleNoclip })
+    TabMove:AddToggle({ Key = "InfJump",  Icon = "⚡", Title = "Infinite Jump",            Callback = Funcs.toggleInfJump })
     TabMove:AddToggle({ Key = "AntiVoid", Icon = "🛡️", Title = "Anti-Void (Evitar Caída)", Callback = Funcs.toggleAntiVoid })
     if isTouchDevice then
         TabMove:AddToggle({ Key = "TPS", Icon = "📍", Title = "TPS (Toque en mapa)", Callback = function(v) State.TPS = v end })
@@ -2933,7 +2995,7 @@ end
 task.wait()
 
 -- ==========================================
--- 👥 PASO 4 DE CARGA: PESTAÑA 3 (JUGADORES, HITBOX, MUTE, HEAD ATTACH Y AMIGOS)
+-- 👥 PASO 4 DE CARGA: PESTAÑA 3 (JUGADORES, HITBOX, MUTE, HEAD SIT Y AMIGOS)
 -- ==========================================
 do
     local SubTabBar = Stealth.New("Frame", TabPlayers.Page)
@@ -2987,7 +3049,7 @@ do
     local SelfSpecBtn, selfSpecStroke = makeSpecNavBtn("🏠 Mi Cámara", UDim2.new(0, 32, 0, 0), UDim2.new(1, -64, 1, 0))
     local NextSpecBtn, nextSpecStroke = makeSpecNavBtn("▶", UDim2.new(1, -28, 0, 0),    UDim2.new(0, 28, 1, 0))
 
-    -- Barra de control de Pegar / Orbitar en Cabeza
+    -- Barra de control de Sentarse / Orbitar en Cabeza
     local AttachBar = Stealth.New("Frame", TabPlayers.Page)
     AttachBar.Size = UDim2.new(1, 0, 0, 24)
     AttachBar.BackgroundTransparency = 1
@@ -2995,7 +3057,7 @@ do
     local DetachBtn = Stealth.New("TextButton", AttachBar)
     DetachBtn.Size = UDim2.new(0.52, -2, 1, 0)
     DetachBtn.Position = UDim2.new(0, 0, 0, 0)
-    DetachBtn.Text = "🧲 Cabeza: Libre"
+    DetachBtn.Text = "🪑 Cabeza: Libre"
     DetachBtn.Font = Enum.Font.GothamBold
     DetachBtn.TextSize = 8
     Stealth.New("UICorner", DetachBtn).CornerRadius = UDim.new(0, 6)
@@ -3004,7 +3066,7 @@ do
     local AttachModeBtn = Stealth.New("TextButton", AttachBar)
     AttachModeBtn.Size = UDim2.new(0.48, -2, 1, 0)
     AttachModeBtn.Position = UDim2.new(0.52, 2, 0, 0)
-    AttachModeBtn.Text = "📌 Modo: Pegado"
+    AttachModeBtn.Text = "🪑 Modo: Sentado"
     AttachModeBtn.Font = Enum.Font.GothamBold
     AttachModeBtn.TextSize = 8
     Stealth.New("UICorner", AttachModeBtn).CornerRadius = UDim.new(0, 6)
@@ -3195,12 +3257,12 @@ do
         local isAttached = (Runtime.attachedPlayer ~= nil)
         DetachBtn.BackgroundColor3 = isAttached and THEME.AccentRed or THEME.BgCard
         DetachBtn.TextColor3 = isAttached and THEME.TextMain or THEME.TextMuted
-        DetachBtn.Text = isAttached and ("❌ Soltar (" .. Runtime.attachedPlayer.DisplayName .. ")") or "🧲 Cabeza: Libre"
+        DetachBtn.Text = isAttached and ("❌ Bajar (" .. Runtime.attachedPlayer.DisplayName .. ")") or "🪑 Cabeza: Libre"
         detachStroke.Color = isAttached and THEME.AccentRed or THEME.Accent
 
         AttachModeBtn.BackgroundColor3 = Runtime.attachOrbitMode and THEME.BgCardOn or THEME.BgCard
         AttachModeBtn.TextColor3 = Runtime.attachOrbitMode and THEME.AccentGreen or THEME.Accent
-        AttachModeBtn.Text = Runtime.attachOrbitMode and "🪐 Modo: Orbitar" or "📌 Modo: Pegado"
+        AttachModeBtn.Text = Runtime.attachOrbitMode and "🪐 Modo: Orbitar" or "🪑 Modo: Sentado"
         attachModeStroke.Color = Runtime.attachOrbitMode and THEME.AccentGreen or THEME.Accent
 
         for plr, data in pairs(Modules.playerCards) do
@@ -4284,7 +4346,7 @@ do
     end
 
     HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
-        if State.InfJump then
+        if State.InfJump and not Runtime.attachedPlayer then
             local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
             if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
         end
