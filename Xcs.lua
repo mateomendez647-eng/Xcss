@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.2 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Orbit
+-- HUB: xcs (Neon Glass v3.7.4 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -363,6 +363,7 @@ local Runtime = {
     spectatingPlayer = nil,
     attachedPlayer = nil,
     attachOrbitMode = false,
+    headPoseEnabled = true,
     filterQuery = "",
     playersSubView = "Server",
     ActiveTabName = nil,
@@ -438,6 +439,10 @@ local Modules = {
     attachOrigCollide = setmetatable({}, { __mode = "k" }),
     sitAnimInstance = nil,
     sitAnimTrack = nil,
+    customAnimInstance = nil,
+    customAnimTrack = nil,
+    customAnimSpeed = 1.0,
+    playerOrderCounter = 0,
     playerCards = {},
     friendCards = {},
     detectedAdmins = {},
@@ -457,6 +462,7 @@ local function unloadHub()
     Runtime.hubUnloaded = true
     env[ENV_CLEANUP_KEY] = nil
 
+    if Funcs.stopCustomAnimation then Funcs.stopCustomAnimation() end
     if Runtime.attachedPlayer and Funcs.detachPlayer then Funcs.detachPlayer() end
     if State.AntiVoid and Funcs.toggleAntiVoid then Funcs.toggleAntiVoid(false) end
     if State.AntiSeats and Funcs.toggleAntiSeats then Funcs.toggleAntiSeats(false) end
@@ -991,7 +997,7 @@ do
 end
 
 -- ==========================================
--- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP, HITBOX Y HEAD SIT)
+-- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP, HITBOX, ANIMACIONES Y HEAD SIT)
 -- ==========================================
 do
     function Funcs.rebuildXRayFilter()
@@ -1297,7 +1303,7 @@ do
                 Modules.lastDeathCFrame = hrp.CFrame
             end
             if Runtime.attachedPlayer and Funcs.detachPlayer then
-                Funcs.detachPlayer()
+                Funcs.detachPlayer(false)
             end
         end)
     end
@@ -1321,8 +1327,94 @@ do
     end
 
     -- ==========================================
-    -- 🪑 SENTARSE / ORBITAR EN LA CABEZA DEL JUGADOR (ANIMACIÓN REPLICADA + AUTO-DESMONTE)
+    -- 🎭 REPRODUCTOR DE ANIMACIONES PROPIAS (SIN BUGS) + HEAD SIT COMPATIBLE CON EMOTES
     -- ==========================================
+    local DEFAULT_LOCOMOTION_NAMES = {
+        idle = true, animation1 = true, animation2 = true,
+        walk = true, run = true, jump = true,
+        fall = true, swim = true, swimidle = true,
+        climb = true, sit = true, toolnone = true,
+        toolslash = true, toollunge = true
+    }
+
+    local function hasExternalAnimationPlaying(animator)
+        if not animator then return false end
+        if Modules.customAnimTrack and Modules.customAnimTrack.IsPlaying then
+            return true
+        end
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if track ~= Modules.sitAnimTrack and track.IsPlaying then
+                local lowerName = string.lower(track.Name or "")
+                if not DEFAULT_LOCOMOTION_NAMES[lowerName] then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function cleanupSitAnimation()
+        if Modules.sitAnimTrack then
+            pcall(function() Modules.sitAnimTrack:Stop(0.1) end)
+            Modules.sitAnimTrack = nil
+        end
+        if Modules.sitAnimInstance then
+            pcall(function() Modules.sitAnimInstance:Destroy() end)
+            Modules.sitAnimInstance = nil
+        end
+    end
+
+    function Funcs.stopCustomAnimation()
+        if Modules.customAnimTrack then
+            pcall(function() Modules.customAnimTrack:Stop(0.15) end)
+            Modules.customAnimTrack = nil
+        end
+        if Modules.customAnimInstance then
+            pcall(function() Modules.customAnimInstance:Destroy() end)
+            Modules.customAnimInstance = nil
+        end
+    end
+
+    function Funcs.playCustomAnimation(rawId, speed)
+        local digits = string.match(tostring(rawId or ""), "%d+")
+        if not digits or digits == "" then return false end
+
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return false end
+
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then
+            animator = Instance.new("Animator")
+            animator.Parent = hum
+        end
+
+        Funcs.stopCustomAnimation()
+        cleanupSitAnimation()
+        if hum.Sit then hum.Sit = false end
+
+        local animInst = Instance.new("Animation")
+        animInst.AnimationId = "rbxassetid://" .. digits
+        Modules.customAnimInstance = animInst
+
+        local ok, track = pcall(function()
+            return animator:LoadAnimation(animInst)
+        end)
+
+        if ok and track then
+            track.Priority = Enum.AnimationPriority.Action4
+            track.Looped = true
+            track:Play(0.15)
+            track:AdjustSpeed(speed or Modules.customAnimSpeed or 1.0)
+            Modules.customAnimTrack = track
+            return true
+        end
+
+        cleanupSitAnimation()
+        Funcs.stopCustomAnimation()
+        return false
+    end
+
     local function setLocalAttachCollision(disableCollide)
         local char = LocalPlayer.Character
         if not char then return end
@@ -1362,17 +1454,6 @@ do
         return "rbxassetid://2506281703"
     end
 
-    local function cleanupSitAnimation()
-        if Modules.sitAnimTrack then
-            pcall(function() Modules.sitAnimTrack:Stop(0.1) end)
-            Modules.sitAnimTrack = nil
-        end
-        if Modules.sitAnimInstance then
-            pcall(function() Modules.sitAnimInstance:Destroy() end)
-            Modules.sitAnimInstance = nil
-        end
-    end
-
     local function ensureSitAnimationPlaying(char, hum)
         if not char or not hum then return end
         local animator = hum:FindFirstChildOfClass("Animator")
@@ -1381,10 +1462,16 @@ do
             animator.Parent = hum
         end
 
+        if not Runtime.headPoseEnabled or hasExternalAnimationPlaying(animator) then
+            cleanupSitAnimation()
+            if hum.Sit then hum.Sit = false end
+            return
+        end
+
         for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
             if track ~= Modules.sitAnimTrack then
-                local n = string.lower(track.Name)
-                if string.find(n, "fall") or string.find(n, "jump") or string.find(n, "swim") or string.find(n, "walk") or string.find(n, "run") then
+                local n = string.lower(track.Name or "")
+                if n == "fall" or n == "jump" or n == "swim" or n == "swimidle" then
                     track:Stop(0)
                 end
             end
@@ -1399,7 +1486,7 @@ do
                 return animator:LoadAnimation(animInst)
             end)
             if ok and track then
-                track.Priority = Enum.AnimationPriority.Action
+                track.Priority = Enum.AnimationPriority.Core
                 track.Looped = true
                 track:Play(0.15)
                 Modules.sitAnimTrack = track
@@ -1461,7 +1548,6 @@ do
             local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
 
-            -- Auto-soltar si tu personaje muere
             if not myChar or not myHrp or not myHum or myHum.Health <= 0 then
                 Funcs.detachPlayer(false)
                 return
@@ -1477,11 +1563,25 @@ do
             end
 
             if myHum.PlatformStand then myHum.PlatformStand = false end
-            if not myHum.Sit then myHum.Sit = true end
+
+            if myHum:GetState() == Enum.HumanoidStateType.Freefall then
+                myHum:ChangeState(Enum.HumanoidStateType.RunningNoPhysics)
+            end
+
+            local animator = myHum:FindFirstChildOfClass("Animator")
+            local playingEmote = hasExternalAnimationPlaying(animator)
+
+            if Runtime.headPoseEnabled and not playingEmote then
+                if not myHum.Sit then myHum.Sit = true end
+            else
+                if myHum.Sit then myHum.Sit = false end
+            end
+
             ensureSitAnimationPlaying(myChar, myHum)
             setLocalAttachCollision(true)
 
-            local sitSeatOffset = (targetHead.Size.Y * 0.5) + (myHrp.Size.Y * 0.5) + 0.22
+            local baseHeightOffset = (Runtime.headPoseEnabled and not playingEmote) and 0.22 or 0.45
+            local sitSeatOffset = (targetHead.Size.Y * 0.5) + (myHrp.Size.Y * 0.5) + baseHeightOffset
             local targetVel = targetHead.AssemblyLinearVelocity
             local pingLead = targetVel * 0.032
 
@@ -2040,7 +2140,6 @@ do
         Modules.espCharConns[plr] = plr.CharacterAdded:Connect(function(char)
             Funcs.rebuildXRayFilter()
             task.wait(0.15)
-            -- Seguir automáticamente al jugador especteado al reaparecer
             if Runtime.spectatingPlayer == plr then
                 local cam = Services.Workspace.CurrentCamera
                 local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 3)
@@ -2094,7 +2193,6 @@ do
             if State.HitboxExpander then
                 Funcs.refreshAllHitboxes()
             end
-            -- Mantener cámara sincronizada con el jugador especteado
             if Runtime.spectatingPlayer then
                 local cam = Services.Workspace.CurrentCamera
                 local rig = Funcs.getPlayerRig(Runtime.spectatingPlayer)
@@ -2547,7 +2645,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.2"
+    header.Text = "   ◈ xcs Hub  v3.7.4"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -2768,6 +2866,7 @@ do
         end
 
         function TabObj:AddCollapsibleToggle(opts)
+            local parentContainer = opts.Parent or page
             local mainToggle = TabObj:AddToggle(opts)
             local card = mainToggle.Card
 
@@ -2784,7 +2883,7 @@ do
             Stealth.New("UICorner", arrowBtn).CornerRadius = UDim.new(0, 5)
             local arrowStroke = UI.applyNeonStroke(arrowBtn, THEME.Accent, 0.55, 1)
 
-            local boxFrame = Stealth.New("Frame", page)
+            local boxFrame = Stealth.New("Frame", parentContainer)
             boxFrame.Size = UDim2.new(1, 0, 0, 0)
             boxFrame.AutomaticSize = Enum.AutomaticSize.Y
             boxFrame.BackgroundTransparency = 0.18
@@ -2807,7 +2906,7 @@ do
             footerBtn.Size = UDim2.new(1, 0, 0, 18)
             footerBtn.LayoutOrder = 999
             footerBtn.BackgroundTransparency = 0.35
-            footerBtn.Text = "▲ Cerrar opciones ESP"
+            footerBtn.Text = opts.CollapseText or "▲ Cerrar opciones"
             footerBtn.Font = Enum.Font.GothamBold
             footerBtn.TextSize = 8
             footerBtn.AutoButtonColor = false
@@ -2818,7 +2917,7 @@ do
 
             local function setExpanded(state)
                 isExpanded = state
-                boxFrame.Visible = isExpanded
+                boxFrame.Visible = isExpanded and card.Visible
                 Services.TweenService:Create(arrowBtn, TWEEN_FAST, {
                     Rotation = isExpanded and -90 or 0,
                     BackgroundColor3 = isExpanded and THEME.Accent or THEME.BgHeader,
@@ -2848,7 +2947,12 @@ do
             return {
                 Toggle = mainToggle,
                 Container = boxFrame,
-                SetExpanded = setExpanded
+                SetExpanded = setExpanded,
+                IsExpanded = function() return isExpanded end,
+                SetVisible = function(vis)
+                    card.Visible = vis
+                    boxFrame.Visible = vis and isExpanded
+                end
             }
         end
 
@@ -3033,7 +3137,7 @@ do
         end
 
         function TabObj:AddButton(opts)
-            local btn = Stealth.New("TextButton", page)
+            local btn = Stealth.New("TextButton", opts.Parent or page)
             btn.Size = UDim2.new(1, 0, 0, 26)
             btn.BackgroundTransparency = 0.18
             btn.Text = opts.Title
@@ -3070,7 +3174,24 @@ local TabConfig  = UI.CreateTab("Ajust.", "⚙️")
 
 do
     TabMove:AddSection("Desplazamiento")
-    TabMove:AddToggle({ Key = "Fly",       Icon = "🕊️", Title = "Fly (Vuelo)",              Callback = Funcs.toggleFly })
+
+    local flyGroup = TabMove:AddCollapsibleToggle({
+        Key = "Fly",
+        Icon = "🕊️",
+        Title = "Fly (Vuelo)",
+        CollapseText = "▲ Cerrar opciones Fly",
+        Callback = Funcs.toggleFly
+    })
+    Controls.flySlider = TabMove:AddSlider({
+        Parent = flyGroup.Container,
+        Title = "Velocidad Fly",
+        Min = 10,
+        Max = 300,
+        Default = Config.FlySpeed,
+        OnChange = function(v) Config.FlySpeed = v end,
+        OnRelease = function() saveStore() end
+    })
+
     TabMove:AddToggle({ Key = "Noclip",    Icon = "👻", Title = "Noclip (Atravesar)",       Callback = Funcs.toggleNoclip })
     TabMove:AddToggle({ Key = "InfJump",   Icon = "⚡", Title = "Infinite Jump",            Callback = Funcs.toggleInfJump })
     TabMove:AddToggle({ Key = "AntiVoid",  Icon = "🛡️", Title = "Anti-Void (Evitar Caída)", Callback = Funcs.toggleAntiVoid })
@@ -3079,13 +3200,6 @@ do
         TabMove:AddToggle({ Key = "TPS", Icon = "📍", Title = "TPS (Toque en mapa)", Callback = function(v) State.TPS = v end })
     end
     TabMove:AddButton({ Title = "💀 Volver donde morí", Callback = Funcs.returnToDeathLocation })
-
-    TabMove:AddSection("Velocidades")
-    Controls.flySlider = TabMove:AddSlider({
-        Title = "Velocidad Fly", Min = 10, Max = 300, Default = Config.FlySpeed,
-        OnChange = function(v) Config.FlySpeed = v end,
-        OnRelease = function() saveStore() end
-    })
 
     TabMove:AddSection("Waypoints del Juego")
 
@@ -3257,7 +3371,11 @@ do
 
     TabVisuals:AddSection("Cámara y Visión")
     local espGroup = TabVisuals:AddCollapsibleToggle({
-        Key = "ESP", Icon = "🎯", Title = "ESP Jugadores / Objetos", Callback = Funcs.toggleESP
+        Key = "ESP",
+        Icon = "🎯",
+        Title = "ESP Jugadores / Objetos",
+        CollapseText = "▲ Cerrar opciones ESP",
+        Callback = Funcs.toggleESP
     })
 
     Controls.espEnemiesToggle = TabVisuals:AddToggle({
@@ -3322,25 +3440,50 @@ do
     TabVisuals:AddToggle({ Key = "Fullbright",  Icon = "☀️", Title = "Fullbright",           Callback = Funcs.toggleFullbright })
     TabVisuals:AddToggle({ Key = "NoFog",       Icon = "🌫️", Title = "Anti-Niebla (No Fog)", Callback = Funcs.toggleNoFog })
     TabVisuals:AddToggle({ Key = "ThirdPerson", Icon = "🧍", Title = "Third Person Forzado", Callback = Funcs.toggleThirdPerson })
-    TabVisuals:AddToggle({ Key = "FreeCam",     Icon = "🎥", Title = "Free Cam",             Callback = Funcs.toggleFreeCam })
 
+    local freeCamGroup = TabVisuals:AddCollapsibleToggle({
+        Key = "FreeCam",
+        Icon = "🎥",
+        Title = "Free Cam",
+        CollapseText = "▲ Cerrar opciones Free Cam",
+        Callback = Funcs.toggleFreeCam
+    })
     Controls.freeCamSlider = TabVisuals:AddSlider({
-        Title = "Velocidad Free Cam", Min = 10, Max = 300, Default = Config.FreeCamSpeed,
+        Parent = freeCamGroup.Container,
+        Title = "Velocidad Free Cam",
+        Min = 10,
+        Max = 300,
+        Default = Config.FreeCamSpeed,
         OnChange = function(v) Config.FreeCamSpeed = v end,
         OnRelease = function() saveStore() end
     })
 
     TabVisuals:AddSection("Interacción y Mapa")
     TabVisuals:AddToggle({ Key = "InstantInteract", Icon = "⚡", Title = "Interactuar sin Espera", Callback = Funcs.toggleInstantInteract })
-    TabVisuals:AddToggle({ Key = "DeleteMode",      Icon = "🗑️", Title = "Borrador de Paredes",    Callback = Funcs.toggleDeleteMode })
-    TabVisuals:AddButton({ Title = "↩️ Deshacer último borrado",   Callback = Funcs.UndoLastDelete })
-    TabVisuals:AddButton({ Title = "♻️ Restaurar Paredes Borradas", Callback = Funcs.RestoreMap })
+
+    local deleteGroup = TabVisuals:AddCollapsibleToggle({
+        Key = "DeleteMode",
+        Icon = "🗑️",
+        Title = "Borrador de Paredes",
+        CollapseText = "▲ Cerrar opciones Borrador",
+        Callback = Funcs.toggleDeleteMode
+    })
+    TabVisuals:AddButton({
+        Parent = deleteGroup.Container,
+        Title = "↩️ Deshacer último borrado",
+        Callback = Funcs.UndoLastDelete
+    })
+    TabVisuals:AddButton({
+        Parent = deleteGroup.Container,
+        Title = "♻️ Restaurar Paredes Borradas",
+        Callback = Funcs.RestoreMap
+    })
 end
 
 task.wait()
 
 -- ==========================================
--- 👥 PASO 4 DE CARGA: PESTAÑA 3 (JUGADORES, HITBOX, MUTE, HEAD SIT Y AMIGOS)
+-- 👥 PASO 4 DE CARGA: PESTAÑA 3 (JUGADORES, ANIMACIONES PROPIAS, HITBOX, MUTE, HEAD SIT Y AMIGOS)
 -- ==========================================
 do
     local SubTabBar = Stealth.New("Frame", TabPlayers.Page)
@@ -3399,22 +3542,105 @@ do
     AttachBar.BackgroundTransparency = 1
 
     local DetachBtn = Stealth.New("TextButton", AttachBar)
-    DetachBtn.Size = UDim2.new(0.52, -2, 1, 0)
+    DetachBtn.Size = UDim2.new(0.40, -2, 1, 0)
     DetachBtn.Position = UDim2.new(0, 0, 0, 0)
     DetachBtn.Text = "🪑 Cabeza: Libre"
     DetachBtn.Font = Enum.Font.GothamBold
-    DetachBtn.TextSize = 8
+    DetachBtn.TextSize = 7
+    DetachBtn.TextTruncate = Enum.TextTruncate.AtEnd
     Stealth.New("UICorner", DetachBtn).CornerRadius = UDim.new(0, 6)
     local detachStroke = UI.applyNeonStroke(DetachBtn, THEME.Accent, 0.5, 1)
 
     local AttachModeBtn = Stealth.New("TextButton", AttachBar)
-    AttachModeBtn.Size = UDim2.new(0.48, -2, 1, 0)
-    AttachModeBtn.Position = UDim2.new(0.52, 2, 0, 0)
-    AttachModeBtn.Text = "🪑 Modo: Sentado"
+    AttachModeBtn.Size = UDim2.new(0.30, -2, 1, 0)
+    AttachModeBtn.Position = UDim2.new(0.40, 1, 0, 0)
+    AttachModeBtn.Text = "🪑 Sentado"
     AttachModeBtn.Font = Enum.Font.GothamBold
-    AttachModeBtn.TextSize = 8
+    AttachModeBtn.TextSize = 7
     Stealth.New("UICorner", AttachModeBtn).CornerRadius = UDim.new(0, 6)
     local attachModeStroke = UI.applyNeonStroke(AttachModeBtn, THEME.Accent, 0.5, 1)
+
+    local HeadPoseBtn = Stealth.New("TextButton", AttachBar)
+    HeadPoseBtn.Size = UDim2.new(0.30, -1, 1, 0)
+    HeadPoseBtn.Position = UDim2.new(0.70, 2, 0, 0)
+    HeadPoseBtn.Text = "🧘 Pose: ON"
+    HeadPoseBtn.Font = Enum.Font.GothamBold
+    HeadPoseBtn.TextSize = 7
+    Stealth.New("UICorner", HeadPoseBtn).CornerRadius = UDim.new(0, 6)
+    local headPoseStroke = UI.applyNeonStroke(HeadPoseBtn, THEME.AccentGreen, 0.5, 1)
+
+    local AnimBar = Stealth.New("Frame", TabPlayers.Page)
+    AnimBar.Size = UDim2.new(1, 0, 0, 24)
+    AnimBar.BackgroundTransparency = 1
+
+    local AnimIdBox = Stealth.New("TextBox", AnimBar)
+    AnimIdBox.Size = UDim2.new(1, -84, 1, 0)
+    AnimIdBox.Position = UDim2.new(0, 0, 0, 0)
+    AnimIdBox.BackgroundTransparency = 0.15
+    AnimIdBox.Text = ""
+    AnimIdBox.PlaceholderText = "🎭 ID Animación..."
+    AnimIdBox.Font = Enum.Font.Gotham
+    AnimIdBox.TextSize = 8
+    AnimIdBox.ClearTextOnFocus = false
+    Stealth.New("UICorner", AnimIdBox).CornerRadius = UDim.new(0, 6)
+    local animBoxStroke = UI.applyNeonStroke(AnimIdBox, THEME.Accent, 0.65, 1)
+
+    local AnimPlayBtn = Stealth.New("TextButton", AnimBar)
+    AnimPlayBtn.Size = UDim2.new(0, 24, 1, 0)
+    AnimPlayBtn.Position = UDim2.new(1, -81, 0, 0)
+    AnimPlayBtn.Text = "▶"
+    AnimPlayBtn.Font = Enum.Font.GothamBold
+    AnimPlayBtn.TextSize = 8
+    Stealth.New("UICorner", AnimPlayBtn).CornerRadius = UDim.new(0, 5)
+    local animPlayStroke = UI.applyNeonStroke(AnimPlayBtn, THEME.AccentGreen, 0.4, 1)
+
+    local AnimStopBtn = Stealth.New("TextButton", AnimBar)
+    AnimStopBtn.Size = UDim2.new(0, 24, 1, 0)
+    AnimStopBtn.Position = UDim2.new(1, -54, 0, 0)
+    AnimStopBtn.Text = "⏹"
+    AnimStopBtn.Font = Enum.Font.GothamBold
+    AnimStopBtn.TextSize = 8
+    Stealth.New("UICorner", AnimStopBtn).CornerRadius = UDim.new(0, 5)
+    local animStopStroke = UI.applyNeonStroke(AnimStopBtn, THEME.AccentRed, 0.45, 1)
+
+    local ANIM_SPEEDS = {1.0, 1.5, 2.0, 0.5}
+    local animSpeedIdx = 1
+    local AnimSpeedBtn = Stealth.New("TextButton", AnimBar)
+    AnimSpeedBtn.Size = UDim2.new(0, 27, 1, 0)
+    AnimSpeedBtn.Position = UDim2.new(1, -27, 0, 0)
+    AnimSpeedBtn.Text = "1x"
+    AnimSpeedBtn.Font = Enum.Font.GothamBold
+    AnimSpeedBtn.TextSize = 8
+    Stealth.New("UICorner", AnimSpeedBtn).CornerRadius = UDim.new(0, 5)
+    local animSpeedStroke = UI.applyNeonStroke(AnimSpeedBtn, THEME.Accent, 0.5, 1)
+
+    AnimPlayBtn.MouseButton1Click:Connect(function()
+        local ok = Funcs.playCustomAnimation(AnimIdBox.Text, Modules.customAnimSpeed)
+        if not ok then
+            local orig = AnimIdBox.PlaceholderText
+            AnimIdBox.Text = ""
+            AnimIdBox.PlaceholderText = "⚠️ ID inválido"
+            task.delay(1.3, function()
+                if AnimIdBox and AnimIdBox.Parent then
+                    AnimIdBox.PlaceholderText = orig
+                end
+            end)
+        end
+    end)
+
+    AnimStopBtn.MouseButton1Click:Connect(function()
+        Funcs.stopCustomAnimation()
+    end)
+
+    AnimSpeedBtn.MouseButton1Click:Connect(function()
+        animSpeedIdx = (animSpeedIdx % #ANIM_SPEEDS) + 1
+        local spd = ANIM_SPEEDS[animSpeedIdx]
+        Modules.customAnimSpeed = spd
+        AnimSpeedBtn.Text = tostring(spd) .. "x"
+        if Modules.customAnimTrack and Modules.customAnimTrack.IsPlaying then
+            pcall(function() Modules.customAnimTrack:AdjustSpeed(spd) end)
+        end
+    end)
 
     local MuteAllBtn = Stealth.New("TextButton", TabPlayers.Page)
     MuteAllBtn.Size = UDim2.new(1, 0, 0, 22)
@@ -3425,15 +3651,18 @@ do
     Stealth.New("UICorner", MuteAllBtn).CornerRadius = UDim.new(0, 6)
     local muteAllStroke = UI.applyNeonStroke(MuteAllBtn, THEME.Accent, 0.5, 1)
 
-    local hitboxToggleObj = TabPlayers:AddToggle({
+    -- Hitbox Expander minimizable igual que ESP
+    local hitboxGroup = TabPlayers:AddCollapsibleToggle({
         Key = "HitboxExpander",
         Icon = "📦",
         Title = "Hitbox Expander",
+        CollapseText = "▲ Cerrar opciones Hitbox",
         Default = false,
         Callback = Funcs.toggleHitboxExpander
     })
 
     Controls.hitboxSizeSlider = TabPlayers:AddSlider({
+        Parent = hitboxGroup.Container,
         Title = "Tamaño Hitbox",
         Min = 2,
         Max = 25,
@@ -3449,6 +3678,7 @@ do
     })
 
     Controls.hitboxTransSlider = TabPlayers:AddSlider({
+        Parent = hitboxGroup.Container,
         Title = "Transparencia Hitbox",
         Min = 0.20,
         Max = 0.95,
@@ -3606,8 +3836,13 @@ do
 
         AttachModeBtn.BackgroundColor3 = Runtime.attachOrbitMode and THEME.BgCardOn or THEME.BgCard
         AttachModeBtn.TextColor3 = Runtime.attachOrbitMode and THEME.AccentGreen or THEME.Accent
-        AttachModeBtn.Text = Runtime.attachOrbitMode and "🪐 Modo: Orbitar" or "🪑 Modo: Sentado"
+        AttachModeBtn.Text = Runtime.attachOrbitMode and "🪐 Orbitar" or "🪑 Sentado"
         attachModeStroke.Color = Runtime.attachOrbitMode and THEME.AccentGreen or THEME.Accent
+
+        HeadPoseBtn.BackgroundColor3 = Runtime.headPoseEnabled and THEME.BgCardOn or THEME.BgCard
+        HeadPoseBtn.TextColor3 = Runtime.headPoseEnabled and THEME.AccentGreen or THEME.AccentAmber
+        HeadPoseBtn.Text = Runtime.headPoseEnabled and "🧘 Pose: ON" or "💃 Pose: OFF"
+        headPoseStroke.Color = Runtime.headPoseEnabled and THEME.AccentGreen or THEME.AccentAmber
 
         for plr, data in pairs(Modules.playerCards) do
             local isTarget = (Runtime.attachedPlayer == plr)
@@ -3629,6 +3864,16 @@ do
         Funcs.updateAttachVisuals()
     end)
 
+    HeadPoseBtn.MouseButton1Click:Connect(function()
+        Runtime.headPoseEnabled = not Runtime.headPoseEnabled
+        if not Runtime.headPoseEnabled then
+            cleanupSitAnimation()
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Sit then hum.Sit = false end
+        end
+        Funcs.updateAttachVisuals()
+    end)
+
     function Funcs.updatePlayersSubTabVisuals()
         local isServer = (Runtime.playersSubView == "Server")
         SubServerBtn.BackgroundColor3 = isServer and THEME.Accent or THEME.BgCard
@@ -3641,10 +3886,9 @@ do
 
         SpectateBar.Visible = isServer
         AttachBar.Visible = isServer
+        AnimBar.Visible = isServer
         MuteAllBtn.Visible = isServer
-        hitboxToggleObj.Card.Visible = isServer
-        Controls.hitboxSizeSlider.Card.Visible = isServer
-        Controls.hitboxTransSlider.Card.Visible = isServer
+        hitboxGroup.SetVisible(isServer)
         PlayerListContainer.Visible = isServer
         RefreshFriendsBtn.Visible = not isServer
         FriendsListContainer.Visible = not isServer
@@ -3717,6 +3961,23 @@ do
         searchBox.PlaceholderColor3 = t.TextMuted
         searchBox.TextColor3 = t.TextMain
         searchStroke.Color = t.Accent
+
+        AnimIdBox.BackgroundColor3 = t.BgCard
+        AnimIdBox.PlaceholderColor3 = t.TextMuted
+        AnimIdBox.TextColor3 = t.TextMain
+        animBoxStroke.Color = t.Accent
+
+        AnimPlayBtn.BackgroundColor3 = t.BgCardOn
+        AnimPlayBtn.TextColor3 = t.AccentGreen
+        animPlayStroke.Color = t.AccentGreen
+
+        AnimStopBtn.BackgroundColor3 = t.BgCard
+        AnimStopBtn.TextColor3 = t.AccentRed
+        animStopStroke.Color = t.AccentRed
+
+        AnimSpeedBtn.BackgroundColor3 = t.BgCard
+        AnimSpeedBtn.TextColor3 = t.Accent
+        animSpeedStroke.Color = t.Accent
 
         subServerStroke.Color = t.Accent
         subFriendsStroke.Color = t.Accent
@@ -4081,11 +4342,14 @@ do
         local isFriend = false
         pcall(function() isFriend = LocalPlayer:IsFriendsWith(p.UserId) end)
 
+        Modules.playerOrderCounter += 1
+        local fixedOrder = (isFriend and -100000 or 0) + Modules.playerOrderCounter
+
         local row = Stealth.New("Frame", PlayerListContainer)
         row.Size = UDim2.new(1, 0, 0, 30)
         row.BackgroundColor3 = THEME.BgCard
         row.BackgroundTransparency = 0.28
-        row.LayoutOrder = isFriend and -100000 or 99999
+        row.LayoutOrder = fixedOrder
         Stealth.New("UICorner", row).CornerRadius = UDim.new(0, 6)
         local stroke = UI.applyNeonStroke(row, isFriend and Color3.fromRGB(255, 215, 0) or THEME.Accent, 0.78, 1)
 
@@ -4209,10 +4473,8 @@ do
                     if myTorso and tTorso then
                         local dist = math.floor((myTorso.Position - tTorso.Position).Magnitude)
                         data.DistLabel.Text = dist .. " m"
-                        data.Row.LayoutOrder = (data.IsFriend and -100000 or 0) + dist
                     else
                         data.DistLabel.Text = "Fuera de rango"
-                        data.Row.LayoutOrder = (data.IsFriend and -50000 or 99999)
                     end
                 end
             end
@@ -4234,8 +4496,11 @@ do
         Callback = function(v) Config.AntiAFK = v; saveStore() end
     })
 
-    Controls.adminDetectorToggle = TabConfig:AddToggle({
-        Icon = "🚨", Title = "Detector de Admins / Staff", Default = Config.AdminDetector ~= false,
+    local adminGroup = TabConfig:AddCollapsibleToggle({
+        Icon = "🚨",
+        Title = "Detector de Admins / Staff",
+        CollapseText = "▲ Cerrar opciones Detector",
+        Default = Config.AdminDetector ~= false,
         Callback = function(v)
             Config.AdminDetector = v
             saveStore()
@@ -4245,9 +4510,13 @@ do
             end
         end
     })
+    Controls.adminDetectorToggle = adminGroup.Toggle
 
     Controls.adminAutoHopToggle = TabConfig:AddToggle({
-        Icon = "⚡", Title = "Auto-Hop si entra Admin", Default = Config.AdminAutoHop == true,
+        Parent = adminGroup.Container,
+        Icon = "⚡",
+        Title = "Auto-Hop si entra Admin",
+        Default = Config.AdminAutoHop == true,
         Callback = function(v)
             Config.AdminAutoHop = v
             saveStore()
@@ -4718,7 +4987,6 @@ do
         Funcs.SafeTeleport(CFrame.new(targetPos) * hrp.CFrame.Rotation)
     end
 
-    -- Salto: desmonta si estás en HEAD con impulso, o ejecuta InfJump
     HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
         if Runtime.attachedPlayer then
             Funcs.detachPlayer(true)
@@ -4839,6 +5107,8 @@ do
 
     HubMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(function(char)
         task.wait(0.3)
+        Modules.customAnimTrack = nil
+        Modules.customAnimInstance = nil
         Funcs.cacheCharacterParts(char)
         Funcs.bindCharacterDeathTracker(char)
         Funcs.rebuildXRayFilter()
