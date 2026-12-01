@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.6 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Multi-Rig/Interactivos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
+-- HUB: xcs (Neon Glass v3.7.7 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -227,7 +227,7 @@ local function buildDefaultProfile()
         ESPIgnoreTeams = false,
         ESPNPCs = false,
         ESPInteractives = false,
-        ESPInteractiveRange = 160,
+        ESPInteractiveRange = 200,
         ESPBodyMarker = true,
         ESPInfo = true,
         ESPName = true,
@@ -1783,7 +1783,7 @@ do
     end
 
     -- ==========================================
-    -- 🎯 SISTEMA ESP (ENEMIGOS, EQUIPO, NPCs Y OBJETOS INTERACTIVOS)
+    -- 🎯 SISTEMA ESP (ENEMIGOS, EQUIPO, NPCs E ÍTEMS / OBJETOS INTERACTIVOS)
     -- ==========================================
     local ENEMY_FILL    = Color3.fromRGB(255, 0, 80)
     local ENEMY_OUTLINE = Color3.fromRGB(255, 255, 255)
@@ -1985,12 +1985,70 @@ do
         end))
     end
 
+    local LOOT_FOLDER_KEYWORDS = {
+        "item", "loot", "drop", "collect", "pickup",
+        "treasure", "artifact", "relic", "scrap", "ore", "chest"
+    }
+
+    local function isLootContainer(inst)
+        local current = inst and inst.Parent
+        while current and current ~= Services.Workspace do
+            if current:IsA("Folder") or current:IsA("Model") then
+                local low = string.lower(current.Name)
+                for _, kw in ipairs(LOOT_FOLDER_KEYWORDS) do
+                    if string.find(low, kw, 1, true) then
+                        return true
+                    end
+                end
+            end
+            current = current.Parent
+        end
+        return false
+    end
+
+    local function resolveRootTarget(obj)
+        local target = obj
+        if target:IsA("ProximityPrompt") or target:IsA("ClickDetector") or target:IsA("TouchTransmitter") then
+            target = target.Parent
+        end
+        if target and target:IsA("Attachment") then
+            target = target.Parent
+        end
+        if not target or not target:IsA("Instance") then return nil end
+
+        local model = target:IsA("Model") and target or target:FindFirstAncestorOfClass("Model")
+        if model and model ~= Services.Workspace and not model:IsA("Workspace") then
+            if Services.Players:GetPlayerFromCharacter(model) then
+                return nil
+            end
+            if #model:GetChildren() <= 25 then
+                return model
+            end
+        end
+
+        if target:IsA("BasePart") then
+            local ownerChar = target:FindFirstAncestorOfClass("Model")
+            if ownerChar and Services.Players:GetPlayerFromCharacter(ownerChar) then
+                return nil
+            end
+            return target
+        end
+        return nil
+    end
+
     local function ensureInteractiveCache()
         if Modules.interactiveScanInitialized then return end
         Modules.interactiveScanInitialized = true
 
         local function tryRegisterInteractive(obj)
-            if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
+            if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") or obj:IsA("Tool") then
+                Modules.interactiveCache[obj] = true
+            elseif obj:IsA("TouchTransmitter") and isLootContainer(obj) then
+                Modules.interactiveCache[obj] = true
+            elseif (obj:IsA("Model") or obj:IsA("BasePart")) and isLootContainer(obj) then
+                if obj:IsA("BasePart") and obj.Parent and obj.Parent:IsA("Model") and obj.Parent ~= Services.Workspace then
+                    return
+                end
                 Modules.interactiveCache[obj] = true
             end
         end
@@ -2012,53 +2070,38 @@ do
         if Config.ESPInteractives ~= true or not myTorso then return results end
         ensureInteractiveCache()
 
-        local maxRange = Config.ESPInteractiveRange or 160
+        local maxRange = Config.ESPInteractiveRange or 200
         local seenAdornees = {}
 
         for interObj in pairs(Modules.interactiveCache) do
             if interObj and interObj.Parent then
-                local isActive = true
-                if interObj:IsA("ProximityPrompt") and not interObj.Enabled then
-                    isActive = false
+                if interObj:IsA("Tool") and Services.Players:GetPlayerFromCharacter(interObj.Parent) then
+                    continue
                 end
 
-                if isActive then
-                    local parent = interObj.Parent
-                    local adornee = nil
-                    if parent:IsA("BasePart") then
-                        adornee = parent
-                    elseif parent:IsA("Model") then
-                        adornee = parent
-                    elseif parent:IsA("Attachment") and parent.Parent then
-                        adornee = parent.Parent
-                    end
-
-                    if adornee and not seenAdornees[adornee] then
-                        local ownerChar = adornee:IsA("Model") and adornee or adornee:FindFirstAncestorOfClass("Model")
-                        if not (ownerChar and Services.Players:GetPlayerFromCharacter(ownerChar)) then
-                            local _, part = getRigParts(adornee)
-                            if part then
-                                local dist = (myTorso.Position - part.Position).Magnitude
-                                if dist <= maxRange then
-                                    seenAdornees[adornee] = true
-                                    local label = ""
-                                    if interObj:IsA("ProximityPrompt") then
-                                        local objTxt = string.match(interObj.ObjectText or "", "^%s*(.-)%s*$")
-                                        local actTxt = string.match(interObj.ActionText or "", "^%s*(.-)%s*$")
-                                        if objTxt ~= "" and actTxt ~= "" then
-                                            label = objTxt .. " (" .. actTxt .. ")"
-                                        elseif objTxt ~= "" then
-                                            label = objTxt
-                                        elseif actTxt ~= "" then
-                                            label = actTxt
-                                        end
-                                    end
-                                    if label == "" then
-                                        label = adornee.Name
-                                    end
-                                    table.insert(results, { Adornee = adornee, Label = label, Dist = math.floor(dist) })
+                local adornee = resolveRootTarget(interObj)
+                if adornee and adornee.Parent and not seenAdornees[adornee] then
+                    local _, part = getRigParts(adornee)
+                    if part and part.Transparency < 1 then
+                        local dist = (myTorso.Position - part.Position).Magnitude
+                        if dist <= maxRange then
+                            seenAdornees[adornee] = true
+                            local label = ""
+                            if interObj:IsA("ProximityPrompt") then
+                                local objTxt = string.match(interObj.ObjectText or "", "^%s*(.-)%s*$")
+                                local actTxt = string.match(interObj.ActionText or "", "^%s*(.-)%s*$")
+                                if objTxt ~= "" and actTxt ~= "" then
+                                    label = objTxt .. " (" .. actTxt .. ")"
+                                elseif objTxt ~= "" then
+                                    label = objTxt
+                                elseif actTxt ~= "" then
+                                    label = actTxt
                                 end
                             end
+                            if label == "" then
+                                label = adornee.Name
+                            end
+                            table.insert(results, { Adornee = adornee, Label = label, Dist = math.floor(dist) })
                         end
                     end
                 end
@@ -2700,7 +2743,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.6"
+    header.Text = "   ◈ xcs Hub  v3.7.7"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -3428,7 +3471,7 @@ do
     local espGroup = TabVisuals:AddCollapsibleToggle({
         Key = "ESP",
         Icon = "🎯",
-        Title = "ESP Jugadores / Objetos",
+        Title = "ESP Jugadores / Ítems",
         CollapseText = "▲ Cerrar opciones ESP",
         Callback = Funcs.toggleESP
     })
@@ -3455,12 +3498,12 @@ do
     })
     Controls.espInteractivesToggle = TabVisuals:AddToggle({
         Parent = espGroup.Container,
-        Icon = "📦", Title = "ESP: Objetos Interactivos", Default = Config.ESPInteractives == true,
+        Icon = "📦", Title = "ESP: Ítems / Interactivos", Default = Config.ESPInteractives == true,
         Callback = function(v) Config.ESPInteractives = v; saveStore(); Funcs.refreshESPAll() end
     })
     Controls.espInteractiveRangeSlider = TabVisuals:AddSlider({
         Parent = espGroup.Container,
-        Title = "Rango Objetos ESP", Min = 30, Max = 400, Default = Config.ESPInteractiveRange or 160, Suffix = " st",
+        Title = "Rango Ítems ESP", Min = 30, Max = 500, Default = Config.ESPInteractiveRange or 200, Suffix = " st",
         OnChange = function(v) Config.ESPInteractiveRange = v end,
         OnRelease = function() saveStore(); Funcs.refreshESPBillboards() end
     })
@@ -4623,7 +4666,7 @@ do
         Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
         Controls.espNpcsToggle.Set(Config.ESPNPCs == true, true)
         Controls.espInteractivesToggle.Set(Config.ESPInteractives == true, true)
-        Controls.espInteractiveRangeSlider.Set(Config.ESPInteractiveRange or 160)
+        Controls.espInteractiveRangeSlider.Set(Config.ESPInteractiveRange or 200)
         Controls.espBodyMarkerToggle.Set(Config.ESPBodyMarker ~= false, true)
         Controls.espInfoToggle.Set(Config.ESPInfo ~= false, true)
         Controls.espNameToggle.Set(Config.ESPName ~= false, true)
