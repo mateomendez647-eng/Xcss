@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.8 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Multi-Rig/Items (Sin Límite 31 Highlights) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
+-- HUB: xcs (Neon Glass v3.7.9 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Equipos/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -1095,10 +1095,55 @@ do
         return char
     end
 
+    local TEAM_ATTR_KEYS = {
+        "Team", "team", "TeamName", "teamName", "Side", "side",
+        "Faction", "faction", "Squad", "squad", "Role", "role",
+        "Group", "group", "Band", "TeamId", "TeamID"
+    }
+
+    local function getEntityTeamTag(plr, rig)
+        for _, key in ipairs(TEAM_ATTR_KEYS) do
+            local val = plr:GetAttribute(key)
+            if val ~= nil and tostring(val) ~= "" then
+                return "attr:" .. key .. ":" .. tostring(val)
+            end
+            if rig then
+                local rVal = rig:GetAttribute(key)
+                if rVal ~= nil and tostring(rVal) ~= "" then
+                    return "attr:" .. key .. ":" .. tostring(rVal)
+                end
+            end
+        end
+
+        if rig and rig.Parent and rig.Parent ~= Services.Workspace then
+            local pName = string.lower(rig.Parent.Name)
+            if pName ~= "characters" and pName ~= "players" and pName ~= "entities" and pName ~= "live" then
+                return "folder:" .. rig.Parent.Name
+            end
+        end
+
+        if rig then
+            for _, desc in ipairs(rig:GetDescendants()) do
+                if desc:IsA("BasePart") then
+                    local low = string.lower(desc.Name)
+                    if string.find(low, "armband", 1, true)
+                        or string.find(low, "team", 1, true)
+                        or string.find(low, "band", 1, true)
+                        or string.find(low, "glow", 1, true) then
+                        return "color:" .. tostring(desc.BrickColor)
+                    end
+                end
+            end
+        end
+
+        return nil
+    end
+
     function Funcs.isPlayerTeammate(plr)
         if not plr or plr == LocalPlayer then return false end
         if Config.ESPIgnoreTeams == true then return false end
 
+        -- 1. Sistema nativo Team / TeamColor
         if LocalPlayer.Team ~= nil and plr.Team ~= nil then
             return plr.Team == LocalPlayer.Team
         end
@@ -1107,11 +1152,33 @@ do
                 return plr.TeamColor == LocalPlayer.TeamColor
             end
         end
-        local myAttr = LocalPlayer:GetAttribute("Team") or (LocalPlayer.Character and LocalPlayer.Character:GetAttribute("Team"))
-        local theirAttr = plr:GetAttribute("Team") or (plr.Character and plr.Character:GetAttribute("Team"))
-        if myAttr ~= nil and theirAttr ~= nil then
-            return myAttr == theirAttr
+
+        -- 2. Atributos, carpetas de equipo o brazaletes del juego
+        local myRig = Funcs.getPlayerRig(LocalPlayer)
+        local theirRig = Funcs.getPlayerRig(plr)
+        local myTag = getEntityTeamTag(LocalPlayer, myRig)
+        local theirTag = getEntityTeamTag(plr, theirRig)
+
+        if myTag ~= nil and theirTag ~= nil then
+            return myTag == theirTag
         end
+
+        -- 3. Detector universal por marcador visual aliado propio del juego
+        if theirRig then
+            for _, desc in ipairs(theirRig:GetDescendants()) do
+                if desc:IsA("BillboardGui") and desc.Enabled then
+                    local low = string.lower(desc.Name)
+                    if string.find(low, "team", 1, true)
+                        or string.find(low, "ally", 1, true)
+                        or string.find(low, "marker", 1, true)
+                        or string.find(low, "friendly", 1, true)
+                        or string.find(low, "name", 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+
         return false
     end
 
@@ -1784,12 +1851,12 @@ do
     end
 
     -- ==========================================
-    -- 🎯 SISTEMA ESP (ENEMIGOS, EQUIPO, NPCs E ÍTEMS SIN LÍMITE 31 HIGHLIGHTS)
+    -- 🎯 SISTEMA ESP (ENEMIGOS ROJO, ALIADOS VERDE NEÓN, NPCs E ÍTEMS)
     -- ==========================================
     local ENEMY_FILL    = Color3.fromRGB(255, 0, 80)
     local ENEMY_OUTLINE = Color3.fromRGB(255, 255, 255)
-    local TEAM_FILL     = Color3.fromRGB(0, 220, 120)
-    local TEAM_OUTLINE  = Color3.fromRGB(210, 255, 235)
+    local TEAM_FILL     = Color3.fromRGB(0, 255, 115)
+    local TEAM_OUTLINE  = Color3.fromRGB(255, 255, 255)
     local NPC_FILL      = Color3.fromRGB(245, 165, 35)
     local NPC_OUTLINE   = Color3.fromRGB(255, 240, 200)
     local OBJ_FILL      = Color3.fromRGB(0, 210, 255)
@@ -1822,7 +1889,7 @@ do
 
         if Config.ESPName ~= false then
             local safeName = string.gsub(tostring(displayName), "[<>&]", "")
-            local nameColor = (modeTag == "Team") and "#64F5B4" or ((modeTag == "NPC") and "#FFD166" or "#F0F5FF")
+            local nameColor = (modeTag == "Team") and "#00FF73" or ((modeTag == "NPC") and "#FFD166" or "#F0F5FF")
             table.insert(parts, string.format('<font color="%s">%s</font>', nameColor, safeName))
         end
         if Config.ESPHealth ~= false then
@@ -1879,7 +1946,7 @@ do
         hl.Adornee = rig
         hl.FillColor = fillCol
         hl.OutlineColor = outCol
-        hl.FillTransparency = isObj and 0.65 or ((modeTag == "Team") and 0.65 or 0.5)
+        hl.FillTransparency = isObj and 0.65 or 0.45
         hl.OutlineTransparency = isObj and 0.15 or 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 
@@ -2192,7 +2259,7 @@ do
                         if entry.Highlight and entry.Highlight.Parent and entry.Highlight.FillColor ~= fillCol then
                             entry.Highlight.FillColor = fillCol
                             entry.Highlight.OutlineColor = outCol
-                            entry.Highlight.FillTransparency = isMate and 0.65 or 0.5
+                            entry.Highlight.FillTransparency = 0.45
                         end
                         if entry.BodyGui and entry.BodyGui.Parent then
                             entry.BodyGui.Enabled = showBody
@@ -2779,7 +2846,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.8"
+    header.Text = "   ◈ xcs Hub  v3.7.9"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -3519,7 +3586,7 @@ do
     })
     Controls.espTeammatesToggle = TabVisuals:AddToggle({
         Parent = espGroup.Container,
-        Icon = "🛡️", Title = "ESP: Marcar Compañeros", Default = Config.ESPTeammates == true,
+        Icon = "🛡️", Title = "ESP: Marcar Compañeros (Verde)", Default = Config.ESPTeammates == true,
         Callback = function(v) Config.ESPTeammates = v; saveStore(); Funcs.refreshESPAll() end
     })
     Controls.espIgnoreTeamsToggle = TabVisuals:AddToggle({
