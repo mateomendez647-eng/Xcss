@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.7.7 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Multi-Rig/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
+-- HUB: xcs (Neon Glass v3.7.8 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Multi-Rig/Items (Sin Límite 31 Highlights) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -409,7 +409,7 @@ local Modules = {
     espCharConns = {},
     npcCache = setmetatable({}, { __mode = "k" }),
     npcScanInitialized = false,
-    interactiveCache = setmetatable({}, { __mode = "k" }),
+    interactiveCache = {},
     interactiveScanInitialized = false,
     freeCamConn = nil,
     freeCamRotateConn = nil,
@@ -508,6 +508,7 @@ local function unloadHub()
     table.clear(Modules.espCharConns)
     table.clear(Modules.muteCharConns)
     table.clear(Modules.espEntries)
+    table.clear(Modules.interactiveCache)
     table.clear(Modules.playerCards)
     table.clear(Modules.friendCards)
     table.clear(Modules.cachedCharParts)
@@ -1783,7 +1784,7 @@ do
     end
 
     -- ==========================================
-    -- 🎯 SISTEMA ESP (ENEMIGOS, EQUIPO, NPCs E ÍTEMS / OBJETOS INTERACTIVOS)
+    -- 🎯 SISTEMA ESP (ENEMIGOS, EQUIPO, NPCs E ÍTEMS SIN LÍMITE 31 HIGHLIGHTS)
     -- ==========================================
     local ENEMY_FILL    = Color3.fromRGB(255, 0, 80)
     local ENEMY_OUTLINE = Color3.fromRGB(255, 255, 255)
@@ -1987,7 +1988,7 @@ do
 
     local LOOT_FOLDER_KEYWORDS = {
         "item", "loot", "drop", "collect", "pickup",
-        "treasure", "artifact", "relic", "scrap", "ore", "chest"
+        "treasure", "artifact", "relic", "scrap", "ore", "chest", "dig", "node", "resource"
     }
 
     local function isLootContainer(inst)
@@ -2021,7 +2022,7 @@ do
             if Services.Players:GetPlayerFromCharacter(model) then
                 return nil
             end
-            if #model:GetChildren() <= 25 then
+            if #model:GetChildren() <= 35 then
                 return model
             end
         end
@@ -2036,33 +2037,55 @@ do
         return nil
     end
 
+    local function registerInteractiveCandidate(obj)
+        if not obj or not obj.Parent then return end
+        if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") or obj:IsA("Tool") then
+            Modules.interactiveCache[obj] = true
+        elseif obj:IsA("TouchTransmitter") and isLootContainer(obj) then
+            Modules.interactiveCache[obj] = true
+        elseif (obj:IsA("Model") or obj:IsA("BasePart")) and isLootContainer(obj) then
+            if obj:IsA("BasePart") and obj.Parent and obj.Parent:IsA("Model") and obj.Parent ~= Services.Workspace then
+                return
+            end
+            Modules.interactiveCache[obj] = true
+        end
+    end
+
+    function Funcs.rescanAllInteractives()
+        table.clear(Modules.interactiveCache)
+        for _, obj in ipairs(Services.Workspace:GetDescendants()) do
+            registerInteractiveCandidate(obj)
+        end
+    end
+
     local function ensureInteractiveCache()
         if Modules.interactiveScanInitialized then return end
         Modules.interactiveScanInitialized = true
 
-        local function tryRegisterInteractive(obj)
-            if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") or obj:IsA("Tool") then
-                Modules.interactiveCache[obj] = true
-            elseif obj:IsA("TouchTransmitter") and isLootContainer(obj) then
-                Modules.interactiveCache[obj] = true
-            elseif (obj:IsA("Model") or obj:IsA("BasePart")) and isLootContainer(obj) then
-                if obj:IsA("BasePart") and obj.Parent and obj.Parent:IsA("Model") and obj.Parent ~= Services.Workspace then
-                    return
-                end
-                Modules.interactiveCache[obj] = true
-            end
-        end
+        Funcs.rescanAllInteractives()
 
-        for _, obj in ipairs(Services.Workspace:GetDescendants()) do
-            tryRegisterInteractive(obj)
-        end
-
-        HubMaid:GiveTask(Services.Workspace.DescendantAdded:Connect(tryRegisterInteractive))
-        HubMaid:GiveTask(Services.Workspace.DescendantRemoving:Connect(function(obj)
-            if Modules.interactiveCache[obj] then
-                Modules.interactiveCache[obj] = nil
-            end
+        HubMaid:GiveTask(Services.Workspace.DescendantAdded:Connect(function(obj)
+            registerInteractiveCandidate(obj)
         end))
+
+        HubMaid:GiveTask(Services.Workspace.DescendantRemoving:Connect(function(obj)
+            Modules.interactiveCache[obj] = nil
+        end))
+    end
+
+    local function getVisiblePartFromTarget(target)
+        if target:IsA("BasePart") then
+            return target
+        end
+        if target.PrimaryPart and target.PrimaryPart.Transparency < 1 then
+            return target.PrimaryPart
+        end
+        for _, desc in ipairs(target:GetDescendants()) do
+            if desc:IsA("BasePart") and desc.Transparency < 1 then
+                return desc
+            end
+        end
+        return target:FindFirstChildWhichIsA("BasePart", true)
     end
 
     local function getCachedInteractiveTargets(myTorso)
@@ -2074,15 +2097,17 @@ do
         local seenAdornees = {}
 
         for interObj in pairs(Modules.interactiveCache) do
-            if interObj and interObj.Parent then
+            if not interObj or not interObj.Parent or not interObj:IsDescendantOf(Services.Workspace) then
+                Modules.interactiveCache[interObj] = nil
+            else
                 if interObj:IsA("Tool") and Services.Players:GetPlayerFromCharacter(interObj.Parent) then
                     continue
                 end
 
                 local adornee = resolveRootTarget(interObj)
-                if adornee and adornee.Parent and not seenAdornees[adornee] then
-                    local _, part = getRigParts(adornee)
-                    if part and part.Transparency < 1 then
+                if adornee and adornee:IsDescendantOf(Services.Workspace) and not seenAdornees[adornee] then
+                    local part = getVisiblePartFromTarget(adornee)
+                    if part then
                         local dist = (myTorso.Position - part.Position).Magnitude
                         if dist <= maxRange then
                             seenAdornees[adornee] = true
@@ -2106,6 +2131,11 @@ do
                     end
                 end
             end
+        end
+
+        table.sort(results, function(a, b) return a.Dist < b.Dist end)
+        for i, item in ipairs(results) do
+            item.UseHighlight = (i <= 22)
         end
         return results
     end
@@ -2210,9 +2240,13 @@ do
             local entry = Modules.espEntries[adornee]
             if not entry or not entry.InfoGui or not entry.InfoGui.Parent or not entry.InfoGui.Adornee then
                 Funcs.applyESPToRig(adornee, item.Label, adornee, "Object")
+                entry = Modules.espEntries[adornee]
             else
                 entry.InfoGui.Enabled = true
                 entry.Label.Text = buildESPString(item.Label, nil, item.Dist, "Object")
+            end
+            if entry and entry.Highlight then
+                entry.Highlight.Enabled = item.UseHighlight
             end
         end
 
@@ -2228,6 +2262,7 @@ do
             Funcs.removeESPEntry(key)
         end
         if State.ESP then
+            Funcs.rescanAllInteractives()
             Funcs.refreshESPBillboards()
         end
     end
@@ -2271,6 +2306,7 @@ do
         State.ESP = state
         Funcs.syncQuickBtnVisual("ESP", state)
         if state then
+            Funcs.rescanAllInteractives()
             for _, plr in ipairs(Services.Players:GetPlayers()) do
                 Funcs.setupPlayerTracker(plr)
             end
@@ -2743,7 +2779,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.7.7"
+    header.Text = "   ◈ xcs Hub  v3.7.8"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
