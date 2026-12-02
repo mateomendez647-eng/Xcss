@@ -228,6 +228,7 @@ local function buildDefaultProfile()
         ESPNPCs = false,
         ESPInteractives = false,
         ESPInteractiveRange = 200,
+        ESPMode = "Wallhack",
         ESPBodyMarker = true,
         ESPInfo = true,
         ESPName = true,
@@ -1129,7 +1130,6 @@ do
     end
 
     local function getEntityTeamTag(plr, rig)
-        -- 1. Atributos en Player o Rig
         for _, key in ipairs(TEAM_ATTR_KEYS) do
             local val = plr:GetAttribute(key)
             if val ~= nil and tostring(val) ~= "" and tostring(val) ~= "None" then
@@ -1143,14 +1143,12 @@ do
             end
         end
 
-        -- 2. Objetos ValueBase (StringValue, IntValue, ObjectValue, BrickColorValue) en Player o Rig
         local pValTag = readValueBaseTag(plr)
         if pValTag then return pValTag end
 
         local rValTag = readValueBaseTag(rig)
         if rValTag then return rValTag end
 
-        -- 3. Subcarpetas de equipo en Workspace (ej. Workspace.Attackers / Workspace.Defenders)
         if rig and rig.Parent and rig.Parent ~= Services.Workspace then
             local pName = string.lower(rig.Parent.Name)
             if pName ~= "characters" and pName ~= "players" and pName ~= "entities" and pName ~= "live" and pName ~= "living" then
@@ -1158,7 +1156,6 @@ do
             end
         end
 
-        -- 4. Brazaletes / accesorios de color de equipo
         if rig then
             for _, desc in ipairs(rig:GetDescendants()) do
                 if desc:IsA("BasePart") then
@@ -1199,7 +1196,6 @@ do
         if not plr or plr == LocalPlayer then return false end
         if Config.ESPIgnoreTeams == true then return false end
 
-        -- 1. Sistema nativo Team / TeamColor
         if LocalPlayer.Team ~= nil and plr.Team ~= nil then
             return plr.Team == LocalPlayer.Team
         end
@@ -1211,7 +1207,6 @@ do
             end
         end
 
-        -- 2. Atributos, ValueBase, carpetas de equipo o brazaletes del juego
         local myRig = Funcs.getPlayerRig(LocalPlayer)
         local theirRig = Funcs.getPlayerRig(plr)
         local myTag = getEntityTeamTag(LocalPlayer, myRig)
@@ -1221,12 +1216,10 @@ do
             return myTag == theirTag
         end
 
-        -- 3. Marcador visual aliado creado por el juego en tu PlayerGui (típico en shooters 5v5)
         if hasGameAllyMarkerInPlayerGui(theirRig) then
             return true
         end
 
-        -- 4. Marcador visual aliado dentro del propio personaje
         if theirRig then
             for _, desc in ipairs(theirRig:GetDescendants()) do
                 if (desc:IsA("BillboardGui") or desc:IsA("Highlight")) and desc.Enabled then
@@ -1914,7 +1907,7 @@ do
     end
 
     -- ==========================================
-    -- 🎯 SISTEMA ESP (SOLO CONTORNOS/BORDES: ENEMIGOS ROJO, ALIADOS VERDE NEÓN)
+    -- 🎯 SISTEMA ESP (WALLHACK + SOLO VISIBLES SELECCIONABLE)
     -- ==========================================
     local ENEMY_OUTLINE = Color3.fromRGB(255, 45, 85)
     local TEAM_OUTLINE  = Color3.fromRGB(0, 255, 115)
@@ -1983,6 +1976,54 @@ do
         return head, torso
     end
 
+    local espVisFilter = {}
+    local espVisParams = RaycastParams.new()
+    espVisParams.FilterType = Enum.RaycastFilterType.Exclude
+    espVisParams.IgnoreWater = true
+
+    local function isPartVisibleFromCamera(camPos, targetPart, targetRig)
+        if not targetPart then return false end
+        table.clear(espVisFilter)
+        local cam = Services.Workspace.CurrentCamera
+        if cam then table.insert(espVisFilter, cam) end
+        if LocalPlayer.Character then table.insert(espVisFilter, LocalPlayer.Character) end
+        if targetRig then table.insert(espVisFilter, targetRig) end
+        espVisParams.FilterDescendantsInstances = espVisFilter
+
+        local origin = camPos
+        local goal = targetPart.Position
+        for _ = 1, 5 do
+            local dir = goal - origin
+            if dir.Magnitude <= 0.5 then return true end
+
+            local result = Services.Workspace:Raycast(origin, dir, espVisParams)
+            if not result then return true end
+
+            local hit = result.Instance
+            if hit and hit:IsA("BasePart") and (not hit.CanCollide or hit.Transparency >= 0.85) then
+                table.insert(espVisFilter, hit)
+                espVisParams.FilterDescendantsInstances = espVisFilter
+                origin = result.Position + dir.Unit * 0.05
+            else
+                return false
+            end
+        end
+        return false
+    end
+
+    local function isRigVisible(rig, headPart, torsoPart)
+        local cam = Services.Workspace.CurrentCamera
+        if not cam then return false end
+        local camPos = cam.CFrame.Position
+        if headPart and isPartVisibleFromCamera(camPos, headPart, rig) then
+            return true
+        end
+        if torsoPart and torsoPart ~= headPart and isPartVisibleFromCamera(camPos, torsoPart, rig) then
+            return true
+        end
+        return false
+    end
+
     function Funcs.applyESPToRig(key, displayName, rig, modeTag)
         if not State.ESP or not rig or not rig.Parent then
             Funcs.removeESPEntry(key)
@@ -1998,6 +2039,8 @@ do
         Funcs.removeESPEntry(key)
 
         local isObj = (modeTag == "Object")
+        local isVisibleMode = (Config.ESPMode == "Visible")
+        local canSee = isObj or (not isVisibleMode) or isRigVisible(rig, headPart, torsoPart)
         local borderCol = (modeTag == "Team") and TEAM_OUTLINE or ((modeTag == "NPC") and NPC_OUTLINE or (isObj and OBJ_OUTLINE or ENEMY_OUTLINE))
 
         local hl = Stealth.New("Highlight", UI.ScreenGui)
@@ -2006,14 +2049,15 @@ do
         hl.OutlineColor = borderCol
         hl.FillTransparency = 1
         hl.OutlineTransparency = 0
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.DepthMode = (not isObj and isVisibleMode) and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Enabled = canSee
 
         local bodyGui = Stealth.New("BillboardGui", UI.ScreenGui)
         bodyGui.Adornee = torsoPart
-        bodyGui.AlwaysOnTop = true
+        bodyGui.AlwaysOnTop = not isVisibleMode
         bodyGui.Size = UDim2.new(0, 14, 0, 14)
         bodyGui.MaxDistance = 3500
-        bodyGui.Enabled = (not isObj) and (Config.ESPBodyMarker ~= false)
+        bodyGui.Enabled = canSee and (not isObj) and (Config.ESPBodyMarker ~= false)
 
         local boxFrame = Stealth.New("Frame", bodyGui)
         boxFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2031,11 +2075,11 @@ do
 
         local infoGui = Stealth.New("BillboardGui", UI.ScreenGui)
         infoGui.Adornee = headPart
-        infoGui.AlwaysOnTop = true
+        infoGui.AlwaysOnTop = isObj or (not isVisibleMode)
         infoGui.Size = UDim2.new(0, 220, 0, 22)
         infoGui.StudsOffset = isObj and Vector3.new(0, 1.5, 0) or ((headPart.Name == "Head") and Vector3.new(0, 2.1, 0) or Vector3.new(0, 3.2, 0))
         infoGui.MaxDistance = 3500
-        infoGui.Enabled = isObj or shouldShowESPBillboard()
+        infoGui.Enabled = canSee and (isObj or shouldShowESPBillboard())
 
         local pill = Stealth.New("Frame", infoGui)
         pill.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2288,6 +2332,7 @@ do
         if not State.ESP then return end
         local showInfo = shouldShowESPBillboard()
         local showBody = (Config.ESPBodyMarker ~= false)
+        local isVisibleMode = (Config.ESPMode == "Visible")
         local myRig = Funcs.getPlayerRig(LocalPlayer)
         local _, myTorso = getRigParts(myRig)
 
@@ -2302,7 +2347,7 @@ do
                     local isMate = (Config.ESPIgnoreTeams ~= true) and Funcs.isPlayerTeammate(plr)
                     local modeTag = isMate and "Team" or "Enemy"
                     local entry = Modules.espEntries[plr]
-                    local _, torsoPart = getRigParts(rig)
+                    local headPart, torsoPart = getRigParts(rig)
 
                     if not torsoPart then
                         Funcs.removeESPEntry(plr)
@@ -2312,21 +2357,26 @@ do
                         Funcs.applyESPToRig(plr, plr.DisplayName, rig, modeTag)
                     else
                         local borderCol = isMate and TEAM_OUTLINE or ENEMY_OUTLINE
+                        local canSee = (not isVisibleMode) or isRigVisible(rig, headPart, torsoPart)
 
                         if entry.Highlight and entry.Highlight.Parent then
                             entry.Highlight.OutlineColor = borderCol
                             entry.Highlight.FillTransparency = 1
                             entry.Highlight.OutlineTransparency = 0
+                            entry.Highlight.DepthMode = isVisibleMode and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop
+                            entry.Highlight.Enabled = canSee
                         end
                         if entry.BodyGui and entry.BodyGui.Parent then
-                            entry.BodyGui.Enabled = showBody
+                            entry.BodyGui.AlwaysOnTop = not isVisibleMode
+                            entry.BodyGui.Enabled = canSee and showBody
                             entry.BoxFrame.BackgroundColor3 = borderCol
                             entry.BoxStroke.Color = borderCol
                         end
                         if entry.InfoGui and entry.InfoGui.Parent then
-                            entry.InfoGui.Enabled = showInfo
+                            entry.InfoGui.AlwaysOnTop = not isVisibleMode
+                            entry.InfoGui.Enabled = canSee and showInfo
                             entry.Stroke.Color = borderCol
-                            if showInfo then
+                            if canSee and showInfo then
                                 local hum = rig:FindFirstChildOfClass("Humanoid")
                                 local dist = (myTorso and torsoPart) and math.floor((myTorso.Position - torsoPart.Position).Magnitude) or nil
                                 entry.Label.Text = buildESPString(plr.DisplayName, hum, dist, modeTag)
@@ -2342,14 +2392,21 @@ do
         for _, npcModel in ipairs(getCachedNPCModels()) do
             activeKeys[npcModel] = true
             local entry = Modules.espEntries[npcModel]
-            local _, torsoPart = getRigParts(npcModel)
+            local headPart, torsoPart = getRigParts(npcModel)
             if torsoPart then
                 if not entry or not entry.InfoGui or not entry.InfoGui.Parent or not entry.InfoGui.Adornee then
                     Funcs.applyESPToRig(npcModel, npcModel.Name, npcModel, "NPC")
                 else
-                    entry.BodyGui.Enabled = showBody
-                    entry.InfoGui.Enabled = showInfo
-                    if showInfo then
+                    local canSee = (not isVisibleMode) or isRigVisible(npcModel, headPart, torsoPart)
+                    if entry.Highlight then
+                        entry.Highlight.DepthMode = isVisibleMode and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop
+                        entry.Highlight.Enabled = canSee
+                    end
+                    entry.BodyGui.AlwaysOnTop = not isVisibleMode
+                    entry.BodyGui.Enabled = canSee and showBody
+                    entry.InfoGui.AlwaysOnTop = not isVisibleMode
+                    entry.InfoGui.Enabled = canSee and showInfo
+                    if canSee and showInfo then
                         local hum = npcModel:FindFirstChildOfClass("Humanoid")
                         local dist = (myTorso and torsoPart) and math.floor((myTorso.Position - torsoPart.Position).Magnitude) or nil
                         entry.Label.Text = buildESPString(npcModel.Name, hum, dist, "NPC")
@@ -2430,6 +2487,13 @@ do
         State.ESP = state
         Funcs.syncQuickBtnVisual("ESP", state)
         if state then
+            local mode = Config.ESPMode or "Wallhack"
+            if Controls.espWallhackModeToggle then
+                Controls.espWallhackModeToggle.Set(mode == "Wallhack", true)
+            end
+            if Controls.espVisibleModeToggle then
+                Controls.espVisibleModeToggle.Set(mode == "Visible", true)
+            end
             Funcs.rescanAllInteractives()
             for _, plr in ipairs(Services.Players:GetPlayers()) do
                 Funcs.setupPlayerTracker(plr)
@@ -3636,6 +3700,48 @@ do
         Callback = Funcs.toggleESP
     })
 
+    Controls.espWallhackModeToggle = TabVisuals:AddToggle({
+        Parent = espGroup.Container,
+        Icon = "🧱", Title = "ESP: A través de paredes", Default = (Config.ESPMode or "Wallhack") == "Wallhack",
+        Callback = function(v)
+            if v then
+                Config.ESPMode = "Wallhack"
+                saveStore()
+                if Controls.espVisibleModeToggle then
+                    Controls.espVisibleModeToggle.Set(false, true)
+                end
+                if not State.ESP then
+                    Funcs.setFeatureState("ESP", true)
+                else
+                    Funcs.refreshESPBillboards()
+                end
+            elseif Config.ESPMode == "Wallhack" and State.ESP then
+                Funcs.setFeatureState("ESP", false)
+            end
+        end
+    })
+
+    Controls.espVisibleModeToggle = TabVisuals:AddToggle({
+        Parent = espGroup.Container,
+        Icon = "👀", Title = "ESP: Solo visibles (Sin paredes)", Default = Config.ESPMode == "Visible",
+        Callback = function(v)
+            if v then
+                Config.ESPMode = "Visible"
+                saveStore()
+                if Controls.espWallhackModeToggle then
+                    Controls.espWallhackModeToggle.Set(false, true)
+                end
+                if not State.ESP then
+                    Funcs.setFeatureState("ESP", true)
+                else
+                    Funcs.refreshESPBillboards()
+                end
+            elseif Config.ESPMode == "Visible" and State.ESP then
+                Funcs.setFeatureState("ESP", false)
+            end
+        end
+    })
+
     Controls.espEnemiesToggle = TabVisuals:AddToggle({
         Parent = espGroup.Container,
         Icon = "⚔️", Title = "ESP: Marcar Enemigos (Rojo)", Default = Config.ESPEnemies ~= false,
@@ -4821,6 +4927,8 @@ do
         Controls.adminAutoHopToggle.Set(Config.AdminAutoHop == true, true)
         Controls.fpsBoosterToggle.Set(Config.FPSBooster == true, false)
         Controls.lockButtonsToggle.Set(Config.LockButtons == true, true)
+        Controls.espWallhackModeToggle.Set((Config.ESPMode or "Wallhack") == "Wallhack", true)
+        Controls.espVisibleModeToggle.Set(Config.ESPMode == "Visible", true)
         Controls.espEnemiesToggle.Set(Config.ESPEnemies ~= false, true)
         Controls.espTeammatesToggle.Set(Config.ESPTeammates == true, true)
         Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
