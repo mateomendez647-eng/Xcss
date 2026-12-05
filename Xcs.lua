@@ -223,7 +223,7 @@ local function buildDefaultProfile()
         AdminDetector = true,
         AdminAutoHop = false,
         ESPEnemies = true,
-        ESPTeammates = true,
+        ESPTeammates = false,
         ESPIgnoreTeams = false,
         ESPNPCs = false,
         ESPInteractives = false,
@@ -320,7 +320,7 @@ local function loadStore()
         end
     end)
     if not Store.Profiles[Store.ActiveProfile] then
-        Store.Profiles[Store.ActiveProfile] = buildDefaultProfile()
+        Store.ActiveProfile = "Default"
     end
     if not Store.Profiles.Default then
         Store.Profiles.Default = buildDefaultProfile()
@@ -330,9 +330,6 @@ end
 
 loadStore()
 local Config = Store.Profiles[Store.ActiveProfile]
-if Config.ESPTeammates == nil then
-    Config.ESPTeammates = true
-end
 local THEME = PRESET_THEMES[Config.Theme] or PRESET_THEMES["Neon Cyan"]
 
 local function getSavedUDim2(key)
@@ -1102,13 +1099,11 @@ do
     local TEAM_ATTR_KEYS = {
         "Team", "team", "TeamName", "teamName", "Side", "side",
         "Faction", "faction", "Squad", "squad", "Role", "role",
-        "Group", "group", "Band", "TeamId", "TeamID", "TeamColor",
-        "Allegiance", "allegiance", "Clan", "clan", "Alignment", "alignment"
+        "Group", "group", "Band", "TeamId", "TeamID", "TeamColor"
     }
 
     local TEAM_VAL_KEYWORDS = {
-        "team", "side", "faction", "squad", "role", "group", "band", "color",
-        "status", "allegiance", "clan", "alignment", "bando"
+        "team", "side", "faction", "squad", "role", "group", "band", "color", "status"
     }
 
     local function isTeamValueName(name)
@@ -1123,181 +1118,120 @@ do
 
     local function readValueBaseTag(container)
         if not container then return nil end
-        local ok, tag = pcall(function()
-            for _, child in ipairs(container:GetDescendants()) do
-                if child:IsA("ValueBase") and isTeamValueName(child.Name) then
-                    local v = child.Value
-                    local s = tostring(v or "")
-                    if v ~= nil and s ~= "" and s ~= "None" and s ~= "Neutral" and s ~= "Spectator" then
-                        return "val:" .. string.lower(child.Name) .. ":" .. string.lower(s)
-                    end
+        for _, child in ipairs(container:GetDescendants()) do
+            if child:IsA("ValueBase") and isTeamValueName(child.Name) then
+                local v = child.Value
+                if v ~= nil and tostring(v) ~= "" and tostring(v) ~= "None" and tostring(v) ~= "Neutral" then
+                    return "val:" .. child.Name .. ":" .. tostring(v)
                 end
             end
-            return nil
-        end)
-        return ok and tag or nil
-    end
-
-    local function getEntityTeamTag(plr, rig)
-        if not plr then return nil end
-        local ok, tag = pcall(function()
-            for _, key in ipairs(TEAM_ATTR_KEYS) do
-                local val = plr:GetAttribute(key)
-                local sVal = tostring(val or "")
-                if val ~= nil and sVal ~= "" and sVal ~= "None" and sVal ~= "Neutral" then
-                    return "attr:" .. string.lower(key) .. ":" .. string.lower(sVal)
-                end
-                if rig and typeof(rig) == "Instance" then
-                    local rVal = rig:GetAttribute(key)
-                    local sRVal = tostring(rVal or "")
-                    if rVal ~= nil and sRVal ~= "" and sRVal ~= "None" and sRVal ~= "Neutral" then
-                        return "attr:" .. string.lower(key) .. ":" .. string.lower(sRVal)
-                    end
-                end
-            end
-
-            local pValTag = readValueBaseTag(plr)
-            if pValTag then return pValTag end
-
-            local rValTag = readValueBaseTag(rig)
-            if rValTag then return rValTag end
-
-            if rig and typeof(rig) == "Instance" and rig.Parent and rig.Parent ~= Services.Workspace then
-                local pName = string.lower(rig.Parent.Name)
-                if pName ~= "characters" and pName ~= "players" and pName ~= "entities" and pName ~= "live" and pName ~= "living" then
-                    return "folder:" .. pName
-                end
-            end
-
-            return nil
-        end)
-        return ok and tag or nil
-    end
-
-    local function getGameMarkerSignature(rig)
-        if not rig or typeof(rig) ~= "Instance" then return nil end
-
-        local okPgui, pGui = pcall(function()
-            return LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        end)
-        if okPgui and pGui then
-            local okScan, sig = pcall(function()
-                for _, guiObj in ipairs(pGui:GetDescendants()) do
-                    if (guiObj:IsA("BillboardGui") or guiObj:IsA("Highlight")) and guiObj.Enabled then
-                        local adornee = guiObj.Adornee
-                        if adornee and typeof(adornee) == "Instance" and (adornee == rig or adornee:IsDescendantOf(rig)) then
-                            local lowName = string.lower(guiObj.Name)
-                            if string.find(lowName, "ally", 1, true)
-                                or string.find(lowName, "friend", 1, true)
-                                or string.find(lowName, "team", 1, true)
-                                or string.find(lowName, "mate", 1, true) then
-                                local img = guiObj:FindFirstChildWhichIsA("ImageLabel", true)
-                                if img and img.Visible then
-                                    return "pgui_ally_img:" .. tostring(img.Image) .. ":" .. tostring(img.ImageColor3)
-                                end
-                                local frm = guiObj:FindFirstChildWhichIsA("Frame", true)
-                                if frm and frm.Visible and frm.BackgroundTransparency < 1 then
-                                    return "pgui_ally_frm:" .. tostring(frm.BackgroundColor3)
-                                end
-                                return "pgui_ally:" .. lowName
-                            end
-                        end
-                    end
-                end
-                return nil
-            end)
-            if okScan and sig then return sig end
         end
-
         return nil
     end
 
-    local function getRigUniformSignature(rig)
-        if not rig or typeof(rig) ~= "Instance" then return nil end
+    local function getEntityTeamTag(plr, rig)
+        for _, key in ipairs(TEAM_ATTR_KEYS) do
+            local val = plr:GetAttribute(key)
+            if val ~= nil and tostring(val) ~= "" and tostring(val) ~= "None" then
+                return "attr:" .. key .. ":" .. tostring(val)
+            end
+            if rig then
+                local rVal = rig:GetAttribute(key)
+                if rVal ~= nil and tostring(rVal) ~= "" and tostring(rVal) ~= "None" then
+                    return "attr:" .. key .. ":" .. tostring(rVal)
+                end
+            end
+        end
 
-        local ok, result = pcall(function()
+        local pValTag = readValueBaseTag(plr)
+        if pValTag then return pValTag end
+
+        local rValTag = readValueBaseTag(rig)
+        if rValTag then return rValTag end
+
+        if rig and rig.Parent and rig.Parent ~= Services.Workspace then
+            local pName = string.lower(rig.Parent.Name)
+            if pName ~= "characters" and pName ~= "players" and pName ~= "entities" and pName ~= "live" and pName ~= "living" then
+                return "folder:" .. rig.Parent.Name
+            end
+        end
+
+        if rig then
             for _, desc in ipairs(rig:GetDescendants()) do
                 if desc:IsA("BasePart") then
                     local low = string.lower(desc.Name)
                     if string.find(low, "armband", 1, true)
                         or string.find(low, "team", 1, true)
-                        or string.find(low, "chemlight", 1, true) then
-                        return "part:" .. low .. ":" .. tostring(desc.BrickColor)
+                        or string.find(low, "band", 1, true)
+                        or string.find(low, "glow", 1, true) then
+                        return "color:" .. tostring(desc.BrickColor)
                     end
                 end
             end
-            return nil
-        end)
+        end
 
-        return ok and result or nil
+        return nil
+    end
+
+    local function hasGameAllyMarkerInPlayerGui(theirRig)
+        if not theirRig then return false end
+        local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not pGui then return false end
+
+        for _, guiObj in ipairs(pGui:GetDescendants()) do
+            if (guiObj:IsA("BillboardGui") or guiObj:IsA("Highlight")) and guiObj.Enabled then
+                local adornee = guiObj.Adornee
+                if adornee and (adornee == theirRig or adornee:IsDescendantOf(theirRig)) then
+                    local low = string.lower(guiObj.Name)
+                    if not string.find(low, "enemy", 1, true) and not string.find(low, "target", 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
     end
 
     function Funcs.isPlayerTeammate(plr)
         if not plr or plr == LocalPlayer then return false end
         if Config.ESPIgnoreTeams == true then return false end
 
-        local okNative, sameNative = pcall(function()
-            if LocalPlayer.Team ~= nil and plr.Team ~= nil then
-                return plr.Team == LocalPlayer.Team
+        if LocalPlayer.Team ~= nil and plr.Team ~= nil then
+            return plr.Team == LocalPlayer.Team
+        end
+        if LocalPlayer.TeamColor and plr.TeamColor then
+            if not LocalPlayer.Neutral and not plr.Neutral then
+                return plr.TeamColor == LocalPlayer.TeamColor
+            elseif LocalPlayer.TeamColor ~= DEFAULT_NEUTRAL_COLOR and plr.TeamColor ~= DEFAULT_NEUTRAL_COLOR then
+                return plr.TeamColor == LocalPlayer.TeamColor
             end
-            if LocalPlayer.TeamColor and plr.TeamColor then
-                if not LocalPlayer.Neutral and not plr.Neutral then
-                    return LocalPlayer.TeamColor == plr.TeamColor
-                elseif LocalPlayer.TeamColor ~= DEFAULT_NEUTRAL_COLOR and plr.TeamColor ~= DEFAULT_NEUTRAL_COLOR then
-                    return LocalPlayer.TeamColor == plr.TeamColor
-                end
-            end
-            return nil
-        end)
-        if okNative and sameNative ~= nil then
-            return sameNative
         end
 
-        local myRig = Funcs.getPlayerRig and Funcs.getPlayerRig(LocalPlayer)
-        local theirRig = Funcs.getPlayerRig and Funcs.getPlayerRig(plr)
+        local myRig = Funcs.getPlayerRig(LocalPlayer)
+        local theirRig = Funcs.getPlayerRig(plr)
+        local myTag = getEntityTeamTag(LocalPlayer, myRig)
+        local theirTag = getEntityTeamTag(plr, theirRig)
 
-        local myTag = getEntityTeamTag and getEntityTeamTag(LocalPlayer, myRig)
-        local theirTag = getEntityTeamTag and getEntityTeamTag(plr, theirRig)
         if myTag ~= nil and theirTag ~= nil then
             return myTag == theirTag
         end
 
-        local myMarker = getGameMarkerSignature(myRig)
-        local theirMarker = getGameMarkerSignature(theirRig)
-        if theirMarker ~= nil and myMarker ~= nil and theirMarker == myMarker then
-            local allPlayers = Services.Players:GetPlayers()
-            local sameMarkerCount = 0
-            local totalOthers = 0
-            for _, other in ipairs(allPlayers) do
-                if other ~= LocalPlayer then
-                    totalOthers += 1
-                    local otherRig = Funcs.getPlayerRig and Funcs.getPlayerRig(other)
-                    if getGameMarkerSignature(otherRig) == theirMarker then
-                        sameMarkerCount += 1
-                    end
-                end
-            end
-            if totalOthers > 1 and sameMarkerCount < totalOthers then
-                return true
-            end
+        if hasGameAllyMarkerInPlayerGui(theirRig) then
+            return true
         end
 
-        local mySig = getRigUniformSignature(myRig)
-        local theirSig = getRigUniformSignature(theirRig)
-        if mySig ~= nil and theirSig ~= nil then
-            local distinct = {}
-            local count = 0
-            for _, other in ipairs(Services.Players:GetPlayers()) do
-                local otherRig = Funcs.getPlayerRig and Funcs.getPlayerRig(other)
-                local sig = getRigUniformSignature(otherRig)
-                if sig and not distinct[sig] then
-                    distinct[sig] = true
-                    count += 1
-                    if count >= 2 then break end
+        if theirRig then
+            for _, desc in ipairs(theirRig:GetDescendants()) do
+                if (desc:IsA("BillboardGui") or desc:IsA("Highlight")) and desc.Enabled then
+                    local low = string.lower(desc.Name)
+                    if string.find(low, "team", 1, true)
+                        or string.find(low, "ally", 1, true)
+                        or string.find(low, "marker", 1, true)
+                        or string.find(low, "friendly", 1, true)
+                        or string.find(low, "name", 1, true) then
+                        return true
+                    end
                 end
-            end
-            if count >= 2 then
-                return mySig == theirSig
             end
         end
 
@@ -3815,7 +3749,7 @@ do
     })
     Controls.espTeammatesToggle = TabVisuals:AddToggle({
         Parent = espGroup.Container,
-        Icon = "🛡️", Title = "ESP: Marcar Compañeros (Verde)", Default = Config.ESPTeammates ~= false,
+        Icon = "🛡️", Title = "ESP: Marcar Compañeros (Verde)", Default = Config.ESPTeammates == true,
         Callback = function(v) Config.ESPTeammates = v; saveStore(); Funcs.refreshESPAll() end
     })
     Controls.espIgnoreTeamsToggle = TabVisuals:AddToggle({
@@ -4996,7 +4930,7 @@ do
         Controls.espWallhackModeToggle.Set((Config.ESPMode or "Wallhack") == "Wallhack", true)
         Controls.espVisibleModeToggle.Set(Config.ESPMode == "Visible", true)
         Controls.espEnemiesToggle.Set(Config.ESPEnemies ~= false, true)
-        Controls.espTeammatesToggle.Set(Config.ESPTeammates ~= false, true)
+        Controls.espTeammatesToggle.Set(Config.ESPTeammates == true, true)
         Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
         Controls.espNpcsToggle.Set(Config.ESPNPCs == true, true)
         Controls.espInteractivesToggle.Set(Config.ESPInteractives == true, true)
