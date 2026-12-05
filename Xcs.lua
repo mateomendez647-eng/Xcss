@@ -1,4 +1,4 @@
-g-- ==========================================
+-- ==========================================
 -- HUB: xcs (Neon Glass v3.8.0 - Ultra Stealth & Modular)
 -- Blindaje Total + ESP Contornos/Equipos/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
