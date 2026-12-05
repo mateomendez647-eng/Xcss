@@ -1,4 +1,4 @@
--- ==========================================
+g-- ==========================================
 -- HUB: xcs (Neon Glass v3.8.0 - Ultra Stealth & Modular)
 -- Blindaje Total + ESP Contornos/Equipos/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
@@ -1102,11 +1102,13 @@ do
     local TEAM_ATTR_KEYS = {
         "Team", "team", "TeamName", "teamName", "Side", "side",
         "Faction", "faction", "Squad", "squad", "Role", "role",
-        "Group", "group", "Band", "TeamId", "TeamID", "TeamColor"
+        "Group", "group", "Band", "TeamId", "TeamID", "TeamColor",
+        "Allegiance", "allegiance", "Clan", "clan", "Alignment", "alignment"
     }
 
     local TEAM_VAL_KEYWORDS = {
-        "team", "side", "faction", "squad", "role", "group", "band", "color", "status"
+        "team", "side", "faction", "squad", "role", "group", "band", "color",
+        "status", "allegiance", "clan", "alignment", "bando"
     }
 
     local function isTeamValueName(name)
@@ -1125,8 +1127,9 @@ do
             for _, child in ipairs(container:GetDescendants()) do
                 if child:IsA("ValueBase") and isTeamValueName(child.Name) then
                     local v = child.Value
-                    if v ~= nil and tostring(v) ~= "" and tostring(v) ~= "None" and tostring(v) ~= "Neutral" then
-                        return "val:" .. child.Name .. ":" .. tostring(v)
+                    local s = tostring(v or "")
+                    if v ~= nil and s ~= "" and s ~= "None" and s ~= "Neutral" and s ~= "Spectator" then
+                        return "val:" .. string.lower(child.Name) .. ":" .. string.lower(s)
                     end
                 end
             end
@@ -1140,13 +1143,15 @@ do
         local ok, tag = pcall(function()
             for _, key in ipairs(TEAM_ATTR_KEYS) do
                 local val = plr:GetAttribute(key)
-                if val ~= nil and tostring(val) ~= "" and tostring(val) ~= "None" then
-                    return "attr:" .. key .. ":" .. tostring(val)
+                local sVal = tostring(val or "")
+                if val ~= nil and sVal ~= "" and sVal ~= "None" and sVal ~= "Neutral" then
+                    return "attr:" .. string.lower(key) .. ":" .. string.lower(sVal)
                 end
                 if rig and typeof(rig) == "Instance" then
                     local rVal = rig:GetAttribute(key)
-                    if rVal ~= nil and tostring(rVal) ~= "" and tostring(rVal) ~= "None" then
-                        return "attr:" .. key .. ":" .. tostring(rVal)
+                    local sRVal = tostring(rVal or "")
+                    if rVal ~= nil and sRVal ~= "" and sRVal ~= "None" and sRVal ~= "Neutral" then
+                        return "attr:" .. string.lower(key) .. ":" .. string.lower(sRVal)
                     end
                 end
             end
@@ -1160,21 +1165,7 @@ do
             if rig and typeof(rig) == "Instance" and rig.Parent and rig.Parent ~= Services.Workspace then
                 local pName = string.lower(rig.Parent.Name)
                 if pName ~= "characters" and pName ~= "players" and pName ~= "entities" and pName ~= "live" and pName ~= "living" then
-                    return "folder:" .. rig.Parent.Name
-                end
-            end
-
-            if rig and typeof(rig) == "Instance" then
-                for _, desc in ipairs(rig:GetDescendants()) do
-                    if desc:IsA("BasePart") then
-                        local low = string.lower(desc.Name)
-                        if string.find(low, "armband", 1, true)
-                            or string.find(low, "team", 1, true)
-                            or string.find(low, "band", 1, true)
-                            or string.find(low, "glow", 1, true) then
-                            return "color:" .. tostring(desc.BrickColor)
-                        end
-                    end
+                    return "folder:" .. pName
                 end
             end
 
@@ -1195,15 +1186,21 @@ do
                     if (guiObj:IsA("BillboardGui") or guiObj:IsA("Highlight")) and guiObj.Enabled then
                         local adornee = guiObj.Adornee
                         if adornee and typeof(adornee) == "Instance" and (adornee == rig or adornee:IsDescendantOf(rig)) then
-                            local img = guiObj:FindFirstChildWhichIsA("ImageLabel", true)
-                            if img and img.Visible then
-                                return "pgui_img:" .. tostring(img.Image) .. ":" .. tostring(img.ImageColor3)
+                            local lowName = string.lower(guiObj.Name)
+                            if string.find(lowName, "ally", 1, true)
+                                or string.find(lowName, "friend", 1, true)
+                                or string.find(lowName, "team", 1, true)
+                                or string.find(lowName, "mate", 1, true) then
+                                local img = guiObj:FindFirstChildWhichIsA("ImageLabel", true)
+                                if img and img.Visible then
+                                    return "pgui_ally_img:" .. tostring(img.Image) .. ":" .. tostring(img.ImageColor3)
+                                end
+                                local frm = guiObj:FindFirstChildWhichIsA("Frame", true)
+                                if frm and frm.Visible and frm.BackgroundTransparency < 1 then
+                                    return "pgui_ally_frm:" .. tostring(frm.BackgroundColor3)
+                                end
+                                return "pgui_ally:" .. lowName
                             end
-                            local frm = guiObj:FindFirstChildWhichIsA("Frame", true)
-                            if frm and frm.Visible and frm.BackgroundTransparency < 1 then
-                                return "pgui_frm:" .. tostring(frm.BackgroundColor3)
-                            end
-                            return "pgui:" .. guiObj.Name
                         end
                     end
                 end
@@ -1211,19 +1208,6 @@ do
             end)
             if okScan and sig then return sig end
         end
-
-        local okRig, rigSig = pcall(function()
-            for _, desc in ipairs(rig:GetDescendants()) do
-                if (desc:IsA("BillboardGui") or desc:IsA("Highlight")) and desc.Enabled then
-                    local low = string.lower(desc.Name)
-                    if not string.find(low, "health", 1, true) and not string.find(low, "damage", 1, true) then
-                        return "rig_gui:" .. tostring(desc.Name)
-                    end
-                end
-            end
-            return nil
-        end)
-        if okRig and rigSig then return rigSig end
 
         return nil
     end
@@ -1236,31 +1220,12 @@ do
                 if desc:IsA("BasePart") then
                     local low = string.lower(desc.Name)
                     if string.find(low, "armband", 1, true)
-                        or string.find(low, "band", 1, true)
                         or string.find(low, "team", 1, true)
-                        or string.find(low, "patch", 1, true)
-                        or string.find(low, "vest", 1, true)
                         or string.find(low, "chemlight", 1, true) then
-                        return "part:" .. tostring(desc.BrickColor)
+                        return "part:" .. low .. ":" .. tostring(desc.BrickColor)
                     end
                 end
             end
-
-            local shirt = rig:FindFirstChildOfClass("Shirt")
-            if shirt and shirt.ShirtTemplate ~= "" then
-                return "shirt:" .. tostring(shirt.ShirtTemplate)
-            end
-
-            local pants = rig:FindFirstChildOfClass("Pants")
-            if pants and pants.PantsTemplate ~= "" then
-                return "pants:" .. tostring(pants.PantsTemplate)
-            end
-
-            local torso = rig:FindFirstChild("UpperTorso") or rig:FindFirstChild("Torso")
-            if torso and torso:IsA("BasePart") and torso.BrickColor ~= DEFAULT_NEUTRAL_COLOR then
-                return "torso:" .. tostring(torso.BrickColor)
-            end
-
             return nil
         end)
 
