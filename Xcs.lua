@@ -1,6 +1,6 @@
 -- ==========================================
 -- HUB: xcs (Neon Glass v3.8.0 - Full Modular & Delta Safe)
--- Blindaje Total + ESP Contornos (Ítems y Bandos sin texto arriba) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
+-- Blindaje Total + ESP Contornos (Ítems sin texto, Bandos Verde/Rojo y NPCs dinámicos al avanzar) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -416,8 +416,9 @@ local Modules = {
     deletedPartsMemory = {},
     espEntries = {},
     espCharConns = {},
-    npcCache = setmetatable({}, { __mode = "k" }),
+    npcCache = {},
     npcScanInitialized = false,
+    lastNPCFullScan = 0,
     interactiveCache = {},
     interactiveScanInitialized = false,
     freeCamConn = nil,
@@ -517,6 +518,7 @@ local function unloadHub()
     table.clear(Modules.espCharConns)
     table.clear(Modules.muteCharConns)
     table.clear(Modules.espEntries)
+    table.clear(Modules.npcCache)
     table.clear(Modules.interactiveCache)
     table.clear(Modules.playerCards)
     table.clear(Modules.friendCards)
@@ -1005,7 +1007,7 @@ function Funcs.scanAllAdmins()
 end
 
 -- ==========================================
--- 🎮 MÓDULO DE FUNCIONES CORE (MOVIMIENTO, VISUALES, ESP, HITBOX, ANIMACIONES Y HEAD SIT)
+-- 🎮 MÓDULO DE FUNCIONES CORE
 -- ==========================================
 function Funcs.rebuildXRayFilter()
     table.clear(Modules.xrayFilterList)
@@ -2020,7 +2022,7 @@ function Funcs.toggleThirdPerson(state)
 end
 
 -- ==========================================
--- 🎯 SISTEMA ESP (ÍTEMS SIN TEXTO + CONTORNOS VERDE ALIADO / ROJO ENEMIGO)
+-- 🎯 SISTEMA ESP (ÍTEMS SIN TEXTO + BANDOS VERDE/ROJO + NPCS DINÁMICOS AL AVANZAR)
 -- ==========================================
 local ENEMY_OUTLINE = Color3.fromRGB(255, 45, 85)
 local TEAM_OUTLINE  = Color3.fromRGB(0, 255, 115)
@@ -2244,31 +2246,128 @@ function Funcs.applyESPToRig(key, displayName, rig, modeTag)
     }
 end
 
-local function ensureNPCCache()
-    if Modules.npcScanInitialized then return end
-    Modules.npcScanInitialized = true
+local NPC_FOLDER_KEYWORDS = {
+    "npc", "npcs", "enemy", "enemies", "mob", "mobs",
+    "monster", "monsters", "zombie", "zombies", "bot", "bots", "hostile", "entities", "entity"
+}
 
-    local function tryRegisterNPC(obj)
-        if obj:IsA("Humanoid") then
-            local model = obj.Parent
-            if model and model:IsA("Model") and not Services.Players:GetPlayerFromCharacter(model) then
-                Modules.npcCache[model] = obj
+local function isInNPCFolder(model)
+    local curr = model and model.Parent
+    while curr and curr ~= Services.Workspace do
+        if curr:IsA("Folder") or curr:IsA("Model") then
+            local low = string.lower(curr.Name)
+            for _, kw in ipairs(NPC_FOLDER_KEYWORDS) do
+                if low == kw or string.find(low, kw, 1, true) then
+                    return true
+                end
+            end
+        end
+        curr = curr.Parent
+    end
+    return false
+end
+
+local function isValidNPCModel(model)
+    if not model or not model.Parent or not model:IsA("Model") then return false end
+    if model == Services.Workspace or model:IsA("Workspace") then return false end
+    if Services.Players:GetPlayerFromCharacter(model) then return false end
+    if not model:FindFirstChildWhichIsA("BasePart", true) then return false end
+
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if hum then
+        if hum.MaxHealth > 0 and hum.Health <= 0 then
+            return false
+        end
+        return true
+    end
+
+    return isInNPCFolder(model)
+end
+
+function Funcs.rescanAllNPCs()
+    for _, desc in ipairs(Services.Workspace:GetDescendants()) do
+        if desc:IsA("Humanoid") and desc.Parent and desc.Parent:IsA("Model") then
+            local model = desc.Parent
+            if not Services.Players:GetPlayerFromCharacter(model) then
+                Modules.npcCache[model] = desc
+            end
+        elseif desc:IsA("Model") and isInNPCFolder(desc) and not Services.Players:GetPlayerFromCharacter(desc) then
+            if desc:FindFirstChildWhichIsA("BasePart", true) then
+                Modules.npcCache[desc] = desc:FindFirstChildOfClass("Humanoid") or Modules.npcCache[desc] or true
             end
         end
     end
+    Modules.lastNPCFullScan = os.clock()
+end
 
-    for _, obj in ipairs(Services.Workspace:GetDescendants()) do
-        tryRegisterNPC(obj)
+local function ensureNPCCache()
+    if not Modules.npcScanInitialized then
+        Modules.npcScanInitialized = true
+
+        HubMaid:GiveTask(Services.Workspace.DescendantAdded:Connect(function(obj)
+            if Runtime.hubUnloaded then return end
+            if obj:IsA("Humanoid") and obj.Parent and obj.Parent:IsA("Model") then
+                local model = obj.Parent
+                if not Services.Players:GetPlayerFromCharacter(model) then
+                    Modules.npcCache[model] = obj
+                end
+            elseif obj:IsA("Model") then
+                task.defer(function()
+                    if isValidNPCModel(obj) then
+                        Modules.npcCache[obj] = obj:FindFirstChildOfClass("Humanoid") or true
+                    end
+                end)
+                task.delay(0.35, function()
+                    if obj and obj.Parent and isValidNPCModel(obj) then
+                        Modules.npcCache[obj] = obj:FindFirstChildOfClass("Humanoid") or Modules.npcCache[obj] or true
+                    end
+                end)
+            end
+        end))
+
+        HubMaid:GiveTask(Services.Workspace.DescendantRemoving:Connect(function(obj)
+            if Modules.npcCache[obj] then
+                Modules.npcCache[obj] = nil
+            elseif obj:IsA("Humanoid") and obj.Parent and Modules.npcCache[obj.Parent] then
+                Modules.npcCache[obj.Parent] = nil
+            end
+        end))
     end
 
-    HubMaid:GiveTask(Services.Workspace.DescendantAdded:Connect(tryRegisterNPC))
-    HubMaid:GiveTask(Services.Workspace.DescendantRemoving:Connect(function(obj)
-        if Modules.npcCache[obj] then
-            Modules.npcCache[obj] = nil
-        elseif obj:IsA("Humanoid") and obj.Parent and Modules.npcCache[obj.Parent] then
-            Modules.npcCache[obj.Parent] = nil
+    if (os.clock() - Modules.lastNPCFullScan) >= 0.9 then
+        Funcs.rescanAllNPCs()
+    end
+end
+
+local function getCachedNPCModels()
+    local npcs = {}
+    if Config.ESPNPCs ~= true then return npcs end
+    ensureNPCCache()
+
+    local playerRigs = {}
+    for _, plr in ipairs(Services.Players:GetPlayers()) do
+        local r = Funcs.getPlayerRig(plr)
+        if r then playerRigs[r] = true end
+    end
+
+    for model, cachedVal in pairs(Modules.npcCache) do
+        if not playerRigs[model] and isValidNPCModel(model) then
+            local hum = (typeof(cachedVal) == "Instance" and cachedVal:IsA("Humanoid")) and cachedVal or model:FindFirstChildOfClass("Humanoid")
+            if hum then
+                Modules.npcCache[model] = hum
+                if hum.MaxHealth <= 0 or hum.Health > 0 then
+                    table.insert(npcs, model)
+                else
+                    Modules.npcCache[model] = nil
+                end
+            else
+                table.insert(npcs, model)
+            end
+        else
+            Modules.npcCache[model] = nil
         end
-    end))
+    end
+    return npcs
 end
 
 local LOOT_FOLDER_KEYWORDS = {
@@ -2410,25 +2509,6 @@ local function getCachedInteractiveTargets(myTorso)
     return results
 end
 
-local function getCachedNPCModels()
-    local npcs = {}
-    if Config.ESPNPCs ~= true then return npcs end
-    ensureNPCCache()
-
-    local playerRigs = {}
-    for _, plr in ipairs(Services.Players:GetPlayers()) do
-        local r = Funcs.getPlayerRig(plr)
-        if r then playerRigs[r] = true end
-    end
-
-    for model, hum in pairs(Modules.npcCache) do
-        if model and model.Parent and hum and hum.Parent and hum.Health > 0 and not playerRigs[model] then
-            table.insert(npcs, model)
-        end
-    end
-    return npcs
-end
-
 function Funcs.refreshESPBillboards()
     if Modules.espEntries[LocalPlayer] then
         Funcs.removeESPEntry(LocalPlayer)
@@ -2500,7 +2580,7 @@ function Funcs.refreshESPBillboards()
         local entry = Modules.espEntries[npcModel]
         local headPart, torsoPart = getRigParts(npcModel)
         if torsoPart then
-            if not entry or not entry.Highlight or not entry.Highlight.Parent then
+            if not entry or entry.Rig ~= npcModel or not entry.Highlight or not entry.Highlight.Parent then
                 Funcs.applyESPToRig(npcModel, npcModel.Name, npcModel, "NPC")
             else
                 local canSee = (not isVisibleMode) or isRigVisible(npcModel, headPart, torsoPart)
@@ -2550,6 +2630,7 @@ function Funcs.refreshESPAll()
         Funcs.removeESPEntry(key)
     end
     if State.ESP then
+        Funcs.rescanAllNPCs()
         Funcs.rescanAllInteractives()
         Funcs.refreshESPBillboards()
     end
@@ -2601,6 +2682,7 @@ function Funcs.toggleESP(state)
         if Controls.espVisibleModeToggle then
             Controls.espVisibleModeToggle.Set(mode == "Visible", true)
         end
+        Funcs.rescanAllNPCs()
         Funcs.rescanAllInteractives()
         for _, plr in ipairs(Services.Players:GetPlayers()) do
             Funcs.setupPlayerTracker(plr)
@@ -3881,7 +3963,7 @@ Controls.espBodyMarkerToggle = TabVisuals:AddToggle({
 })
 Controls.espInfoToggle = TabVisuals:AddToggle({
     Parent = espGroup.Container,
-    Icon = "🏷️", Title = "ESP: Etiqueta Flotante (Jugadores)", Default = Config.ESPInfo == true,
+    Icon = "🏷️", Title = "ESP: Etiqueta Flotante (Jugadores/NPC)", Default = Config.ESPInfo == true,
     Callback = function(v) Config.ESPInfo = v; saveStore(); Funcs.refreshESPBillboards() end
 })
 Controls.espNameToggle = TabVisuals:AddToggle({
