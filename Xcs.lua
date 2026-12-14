@@ -1,7 +1,9 @@
 -- ==========================================
 -- HUB: xcs (Neon Glass v3.9.2 - Full Modular & Delta Safe)
--- Blindaje Total + ESP Contornos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android + Perfiles por Juego + Mouse Side Buttons + Smart Roof/Edge TP
+-- Blindaje Total + ESP Contornos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android + Perfiles por Juego + Mouse Side Buttons + Smart Roof/Edge TP + Top Loader
 -- ==========================================
+
+local loadStartClock = os.clock()
 
 if not game:IsLoaded() then
 	game.Loaded:Wait()
@@ -87,7 +89,7 @@ function Stealth.ProtectGui(gui)
 		pcall(function() gui.Parent = Services.CoreGui end)
 	end
 	if not gui.Parent then
-		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 15)
 		if pg then gui.Parent = pg end
 	end
 end
@@ -208,7 +210,7 @@ local THEME_ORDER = {"Neon Cyan", "Crimson", "Emerald", "Amethyst", "Minimal Dar
 local TWEEN_FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 -- ==========================================
--- 💾 SISTEMA UNIFICADO DE CONFIGURACIÓN POR JUEGO (JSON)
+-- 💾 SISTEMA UNIFICADO DE CONFIGURACIÓN POR JUEGO (JSON BLINDADO)
 -- ==========================================
 local CONFIG_FILE = "xcs_config.json"
 
@@ -297,6 +299,7 @@ local function buildDefaultProfile(forTouch)
 end
 
 local function deepCopy(tbl)
+	if type(tbl) ~= "table" then return tbl end
 	local copy = {}
 	for k, v in pairs(tbl) do
 		copy[k] = (type(v) == "table") and deepCopy(v) or v
@@ -304,14 +307,30 @@ local function deepCopy(tbl)
 	return copy
 end
 
-local function mergeMissing(target, defaults)
-	for k, v in pairs(defaults) do
-		if target[k] == nil then
-			target[k] = (type(v) == "table") and deepCopy(v) or v
-		elseif type(v) == "table" and type(target[k]) == "table" then
-			mergeMissing(target[k], v)
+local function sanitizeProfile(target, forTouch)
+	local defaults = buildDefaultProfile(forTouch)
+	if type(target) ~= "table" then
+		return defaults
+	end
+	for k, defVal in pairs(defaults) do
+		local curVal = target[k]
+		if curVal == nil then
+			target[k] = deepCopy(defVal)
+		elseif type(defVal) == "table" then
+			if type(curVal) ~= "table" then
+				target[k] = deepCopy(defVal)
+			else
+				for subK, subDef in pairs(defVal) do
+					if curVal[subK] == nil or type(curVal[subK]) ~= type(subDef) then
+						curVal[subK] = deepCopy(subDef)
+					end
+				end
+			end
+		elseif type(curVal) ~= type(defVal) then
+			target[k] = defVal
 		end
 	end
+	return target
 end
 
 local Store = {
@@ -339,21 +358,27 @@ end
 local function loadStore()
 	pcall(function()
 		if isfile and readfile and isfile(CONFIG_FILE) then
-			local decoded = Services.HttpService:JSONDecode(readfile(CONFIG_FILE))
-			if type(decoded) == "table" and type(decoded.Profiles) == "table" then
-				Store = decoded
+			local raw = readfile(CONFIG_FILE)
+			if type(raw) == "string" and #raw > 1 then
+				local decoded = Services.HttpService:JSONDecode(raw)
+				if type(decoded) == "table" and type(decoded.Profiles) == "table" then
+					Store = decoded
+				end
 			end
 		end
 	end)
 	if type(Store.Profiles) ~= "table" then Store.Profiles = {} end
 	if type(Store.GameBindings) ~= "table" then Store.GameBindings = {} end
 
-	if not Store.Profiles.Default then Store.Profiles.Default = buildDefaultProfile(false) end
-	if not Store.Profiles.PC then Store.Profiles.PC = buildDefaultProfile(false) end
-	if not Store.Profiles.Movil then Store.Profiles.Movil = buildDefaultProfile(true) end
+	Store.Profiles.Default = sanitizeProfile(Store.Profiles.Default, false)
+	Store.Profiles.PC      = sanitizeProfile(Store.Profiles.PC, false)
+	Store.Profiles.Movil   = sanitizeProfile(Store.Profiles.Movil, true)
+
 	if not Store.Profiles[CURRENT_PLACE_KEY] then
 		local baseSource = Store.Profiles[Store.ActiveProfile] or Store.Profiles.Default
-		Store.Profiles[CURRENT_PLACE_KEY] = deepCopy(baseSource)
+		Store.Profiles[CURRENT_PLACE_KEY] = sanitizeProfile(deepCopy(baseSource), isTouchDevice)
+	else
+		Store.Profiles[CURRENT_PLACE_KEY] = sanitizeProfile(Store.Profiles[CURRENT_PLACE_KEY], isTouchDevice)
 	end
 
 	local boundProfile = Store.GameBindings[tostring(game.PlaceId)]
@@ -363,30 +388,39 @@ local function loadStore()
 		Store.ActiveProfile = CURRENT_PLACE_KEY
 	end
 
-	for _, profData in pairs(Store.Profiles) do
-		if type(profData) == "table" then
-			mergeMissing(profData, buildDefaultProfile(isTouchDevice))
-		end
+	for profName, profData in pairs(Store.Profiles) do
+		Store.Profiles[profName] = sanitizeProfile(profData, profName == "Movil" or isTouchDevice)
 	end
 end
 
 loadStore()
-local Config = Store.Profiles[Store.ActiveProfile]
+local Config = sanitizeProfile(Store.Profiles[Store.ActiveProfile], isTouchDevice)
+Store.Profiles[Store.ActiveProfile] = Config
 if Config.ESPTeammates == nil then Config.ESPTeammates = true end
 if Config.ESPEnemies == nil then Config.ESPEnemies = true end
 local THEME = PRESET_THEMES[Config.Theme] or PRESET_THEMES["Neon Cyan"]
 
-local function getSavedUDim2(key)
+local function clampCoords(x, y, frameW, frameH)
+	local cam = Services.Workspace.CurrentCamera or Camera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local maxX = math.max(0, vp.X - (frameW or 44))
+	local maxY = math.max(0, vp.Y - (frameH or 44))
+	return math.clamp(tonumber(x) or 20, 0, maxX), math.clamp(tonumber(y) or 90, 0, maxY)
+end
+
+local function getSavedUDim2(key, frameW, frameH)
 	local pos = Config.Positions and Config.Positions[key]
 	if pos and type(pos.x) == "number" and type(pos.y) == "number" then
-		return UDim2.new(0, pos.x, 0, pos.y)
+		local cx, cy = clampCoords(pos.x, pos.y, frameW, frameH)
+		return UDim2.new(0, cx, 0, cy)
 	end
 	return UDim2.new(0, 50, 0, 50)
 end
 
-local function setSavedUDim2(key, udim)
+local function setSavedUDim2(key, udim, frameW, frameH)
 	if not Config.Positions then Config.Positions = {} end
-	Config.Positions[key] = {x = math.floor(udim.X.Offset), y = math.floor(udim.Y.Offset)}
+	local cx, cy = clampCoords(udim.X.Offset, udim.Y.Offset, frameW, frameH)
+	Config.Positions[key] = {x = math.floor(cx), y = math.floor(cy)}
 	saveStore()
 end
 
@@ -575,7 +609,7 @@ end
 env[ENV_CLEANUP_KEY] = unloadHub
 
 -- ==========================================
--- 🖼️ SCREENGUI PROTEGIDA Y BOTÓN FLOTANTE
+-- 🖼️ SCREENGUI PROTEGIDA, TOP LOADER DISCRETO Y BOTÓN FLOTANTE
 -- ==========================================
 local sg = Stealth.New("ScreenGui")
 sg.ResetOnSpawn = false
@@ -593,9 +627,66 @@ function UI.applyNeonStroke(parent, color, transparency, thickness)
 	return stroke
 end
 
+local loaderPill = Stealth.New("Frame", sg)
+loaderPill.Size = UDim2.new(0, 232, 0, 26)
+loaderPill.Position = UDim2.new(0.5, -116, 0, 10)
+loaderPill.BackgroundColor3 = THEME.BgMain
+loaderPill.BackgroundTransparency = 0.22
+loaderPill.BorderSizePixel = 0
+loaderPill.ZIndex = 60
+Stealth.New("UICorner", loaderPill).CornerRadius = UDim.new(0, 8)
+local loaderStroke = UI.applyNeonStroke(loaderPill, THEME.Accent, 0.4, 1)
+
+local loaderLabel = Stealth.New("TextLabel", loaderPill)
+loaderLabel.Size = UDim2.new(1, -12, 1, -5)
+loaderLabel.Position = UDim2.new(0, 6, 0, 1)
+loaderLabel.BackgroundTransparency = 1
+loaderLabel.Text = "◈ Iniciando... 0.0s (5%)"
+loaderLabel.TextColor3 = THEME.TextMain
+loaderLabel.Font = Enum.Font.GothamMedium
+loaderLabel.TextSize = 9
+loaderLabel.TextXAlignment = Enum.TextXAlignment.Left
+loaderLabel.ZIndex = 61
+
+local loaderBarBg = Stealth.New("Frame", loaderPill)
+loaderBarBg.Size = UDim2.new(1, -12, 0, 2)
+loaderBarBg.Position = UDim2.new(0, 6, 1, -4)
+loaderBarBg.BackgroundColor3 = THEME.SwitchOff
+loaderBarBg.BorderSizePixel = 0
+loaderBarBg.ZIndex = 61
+Stealth.New("UICorner", loaderBarBg).CornerRadius = UDim.new(1, 0)
+
+local loaderBarFill = Stealth.New("Frame", loaderBarBg)
+loaderBarFill.Size = UDim2.new(0.05, 0, 1, 0)
+loaderBarFill.BackgroundColor3 = THEME.Accent
+loaderBarFill.BorderSizePixel = 0
+loaderBarFill.ZIndex = 62
+Stealth.New("UICorner", loaderBarFill).CornerRadius = UDim.new(1, 0)
+
+local currentStageText = "Iniciando"
+local currentProgressTarget = 0.05
+
+local function setLoaderStage(stageText, progress)
+	currentStageText = stageText
+	currentProgressTarget = math.clamp(progress or currentProgressTarget, 0, 1)
+end
+
+local loaderTimerConn
+loaderTimerConn = Services.RunService.RenderStepped:Connect(function()
+	if not loaderPill or not loaderPill.Parent then
+		if loaderTimerConn then loaderTimerConn:Disconnect() end
+		return
+	end
+	local elapsed = math.max(0, os.clock() - loadStartClock)
+	local pct = math.floor(currentProgressTarget * 100)
+	loaderLabel.Text = string.format("◈ %s · %.1fs (%d%%)", currentStageText, elapsed, pct)
+	loaderBarFill.Size = UDim2.new(currentProgressTarget, 0, 1, 0)
+end)
+HubMaid:GiveTask(loaderTimerConn)
+
 local mini = Stealth.New("TextButton", sg)
 mini.Size = UDim2.new(0, 44, 0, 44)
-mini.Position = getSavedUDim2("MiniBtn")
+mini.Position = getSavedUDim2("MiniBtn", 44, 44)
 mini.BackgroundColor3 = THEME.BgMain
 mini.BackgroundTransparency = Config.GlassTransparency
 mini.Text = "..."
@@ -612,11 +703,62 @@ UI.miniStroke = miniSt
 registerThemeCallback(function(t)
 	mini.BackgroundColor3 = t.BgMain
 	mini.BackgroundTransparency = Config.GlassTransparency
+	loaderPill.BackgroundColor3 = t.BgMain
+	loaderLabel.TextColor3 = t.TextMain
+	loaderBarBg.BackgroundColor3 = t.SwitchOff
 	if Runtime.isReady then
 		mini.TextColor3 = t.Accent
 		miniSt.Color = t.Accent
+		loaderBarFill.BackgroundColor3 = t.AccentGreen
+		loaderStroke.Color = t.AccentGreen
+	else
+		loaderBarFill.BackgroundColor3 = t.Accent
+		loaderStroke.Color = t.Accent
 	end
 end)
+
+-- ==========================================
+-- ⏳ CARGA PACIENTE (TOMA EL TIEMPO NECESARIO SIN CORTES)
+-- ==========================================
+local function waitPatientlyForGame()
+	setLoaderStage("Esperando juego", 0.15)
+	while not game:IsLoaded() do
+		task.wait(0.15)
+		Services.RunService.Heartbeat:Wait()
+	end
+
+	setLoaderStage("Esperando cámara", 0.35)
+	while not Services.Workspace.CurrentCamera do
+		task.wait(0.15)
+		Services.RunService.Heartbeat:Wait()
+	end
+	Camera = Services.Workspace.CurrentCamera
+
+	setLoaderStage("Esperando PlayerGui", 0.55)
+	while not LocalPlayer:FindFirstChildOfClass("PlayerGui") do
+		task.wait(0.15)
+		Services.RunService.Heartbeat:Wait()
+	end
+
+	setLoaderStage("Esperando personaje", 0.75)
+	while true do
+		local char = LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if char and hrp and hum then
+			break
+		end
+		task.wait(0.2)
+		Services.RunService.Heartbeat:Wait()
+	end
+
+	setLoaderStage("Estabilizando", 0.90)
+	task.wait(0.45)
+	Services.RunService.Heartbeat:Wait()
+end
+
+waitPatientlyForGame()
+setLoaderStage("Cargando módulos", 0.96)
 
 -- ==========================================
 -- ⚡ MÓDULO DE RENDIMIENTO, SESIÓN, SERVER HOP Y DETECTOR DE ADMINS
@@ -927,7 +1069,7 @@ local function showAdminAlertBanner(plr, reasonText, autoHopping)
 
 	local banner = Stealth.New("Frame", UI.ScreenGui)
 	banner.AnchorPoint = Vector2.new(0.5, 0)
-	banner.Position = UDim2.new(0.5, 0, 0, 14)
+	banner.Position = UDim2.new(0.5, 0, 0, 42)
 	banner.Size = UDim2.new(0, 290, 0, 44)
 	banner.BackgroundColor3 = THEME.BgMain
 	banner.BackgroundTransparency = 0.08
@@ -2336,7 +2478,7 @@ function Funcs.rescanAllNPCs()
 			end
 		elseif desc:IsA("Model") and isInNPCFolder(desc) and not Services.Players:GetPlayerFromCharacter(desc) then
 			if desc:FindFirstChildWhichIsA("BasePart", true) then
-				Modules.npcCache[desc] = desc:FindFirstChildOfClass("Humanoid") or Modules.npcCache[desc] or true
+				Modules.npcCache[model] = desc:FindFirstChildOfClass("Humanoid") or Modules.npcCache[model] or true
 			end
 		end
 	end
@@ -3186,7 +3328,7 @@ end
 -- ==========================================
 local mainFrame = Stealth.New("Frame", UI.ScreenGui)
 mainFrame.Size = UDim2.new(0, 275, 0, 355)
-mainFrame.Position = getSavedUDim2("MainFrame")
+mainFrame.Position = getSavedUDim2("MainFrame", 275, 355)
 mainFrame.BorderSizePixel = 0
 mainFrame.Visible = false
 Stealth.New("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
@@ -5049,10 +5191,10 @@ local function refreshAllQuickButtonVisibility()
 end
 
 function Controls.applyAllPositionsFromConfig()
-	UI.MainFrame.Position = getSavedUDim2("MainFrame")
-	UI.MiniBtn.Position = getSavedUDim2("MiniBtn")
+	UI.MainFrame.Position = getSavedUDim2("MainFrame", 275, 355)
+	UI.MiniBtn.Position = getSavedUDim2("MiniBtn", 44, 44)
 	for qName, qBtn in pairs(QuickButtons) do
-		qBtn.Position = getSavedUDim2("Quick_" .. qName)
+		qBtn.Position = getSavedUDim2("Quick_" .. qName, 36, 36)
 	end
 	refreshAllQuickButtonVisibility()
 end
@@ -5071,13 +5213,12 @@ local function getOrderedProfileKeys()
 end
 
 local function applyProfileData(profileName)
-	if not Store.Profiles[profileName] then
-		Store.Profiles[profileName] = buildDefaultProfile(isTouchDevice)
-	end
-	mergeMissing(Store.Profiles[profileName], buildDefaultProfile(isTouchDevice))
-	Store.ActiveProfile = profileName
-	Config = Store.Profiles[profileName]
-	Store.GameBindings[tostring(game.PlaceId)] = profileName
+	local keys = getOrderedProfileKeys()
+	local targetName = Store.Profiles[profileName] and profileName or keys[1]
+	Store.Profiles[targetName] = sanitizeProfile(Store.Profiles[targetName], targetName == "Movil" or isTouchDevice)
+	Store.ActiveProfile = targetName
+	Config = Store.Profiles[targetName]
+	Store.GameBindings[tostring(game.PlaceId)] = targetName
 	saveStore()
 
 	local themeToApply = PRESET_THEMES[Config.Theme] and Config.Theme or "Neon Cyan"
@@ -5171,7 +5312,7 @@ local profileSaveStroke = UI.applyNeonStroke(profileSaveBtn, THEME.AccentGreen, 
 profileSaveBtn.MouseButton1Click:Connect(function()
 	local rawName = string.match(profileNameBox.Text or "", "^%s*(.-)%s*$")
 	local targetKey = (rawName ~= "") and rawName or Store.ActiveProfile
-	Store.Profiles[targetKey] = deepCopy(Config)
+	Store.Profiles[targetKey] = sanitizeProfile(deepCopy(Config), targetKey == "Movil" or isTouchDevice)
 	Store.ActiveProfile = targetKey
 	Config = Store.Profiles[targetKey]
 	Store.GameBindings[tostring(game.PlaceId)] = targetKey
@@ -5191,7 +5332,7 @@ TabConfig:AddButton({
 	Title = "🎮 Usar Perfil Dedicado para Este Juego",
 	Callback = function(btn)
 		if not Store.Profiles[CURRENT_PLACE_KEY] then
-			Store.Profiles[CURRENT_PLACE_KEY] = deepCopy(Config)
+			Store.Profiles[CURRENT_PLACE_KEY] = sanitizeProfile(deepCopy(Config), isTouchDevice)
 		end
 		applyProfileData(CURRENT_PLACE_KEY)
 		local orig = btn.Text
@@ -5407,7 +5548,7 @@ TabConfig:AddButton({
 -- ==========================================
 -- 🖱️ BOTONES RÁPIDOS Y EVENTOS GLOBALES
 -- ==========================================
-local function makeDraggable(dragHandle, targetFrame, saveKey, respectLock)
+local function makeDraggable(dragHandle, targetFrame, saveKey, respectLock, fixedW, fixedH)
 	local dragging, dragInput, dragStart, startPos
 	dragHandle.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -5418,7 +5559,9 @@ local function makeDraggable(dragHandle, targetFrame, saveKey, respectLock)
 			input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
 					dragging = false
-					if saveKey then setSavedUDim2(saveKey, targetFrame.Position) end
+					if saveKey then
+						setSavedUDim2(saveKey, targetFrame.Position, fixedW or targetFrame.AbsoluteSize.X, fixedH or targetFrame.AbsoluteSize.Y)
+					end
 				end
 			end)
 		end
@@ -5434,23 +5577,22 @@ local function makeDraggable(dragHandle, targetFrame, saveKey, respectLock)
 				dragging = false
 				return
 			end
-			local cam = Services.Workspace.CurrentCamera or Camera
 			local delta = input.Position - dragStart
-			local vp = cam.ViewportSize
-			local newX = math.clamp(startPos.X.Offset + delta.X, 0, math.max(0, vp.X - targetFrame.AbsoluteSize.X))
-			local newY = math.clamp(startPos.Y.Offset + delta.Y, 0, math.max(0, vp.Y - targetFrame.AbsoluteSize.Y))
+			local w = fixedW or targetFrame.AbsoluteSize.X
+			local h = fixedH or targetFrame.AbsoluteSize.Y
+			local newX, newY = clampCoords(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y, w, h)
 			targetFrame.Position = UDim2.new(0, newX, 0, newY)
 		end
 	end))
 end
 
-makeDraggable(UI.Header, UI.MainFrame, "MainFrame", false)
-makeDraggable(UI.MiniBtn, UI.MiniBtn, "MiniBtn", true)
+makeDraggable(UI.Header, UI.MainFrame, "MainFrame", false, 275, 355)
+makeDraggable(UI.MiniBtn, UI.MiniBtn, "MiniBtn", true, 44, 44)
 
 local function createQuickBtn(name, shortText, onClick, isActionBtn)
 	local btn = Stealth.New("TextButton", UI.ScreenGui)
 	btn.Size = UDim2.new(0, 36, 0, 36)
-	btn.Position = getSavedUDim2("Quick_" .. name)
+	btn.Position = getSavedUDim2("Quick_" .. name, 36, 36)
 	btn.BackgroundTransparency = 0.15
 	btn.Text = shortText
 	btn.TextSize = 9
@@ -5486,11 +5628,8 @@ local function createQuickBtn(name, shortText, onClick, isActionBtn)
 			if Config.LockButtons then return end
 			if (input.Position - dragStartScreen).Magnitude > 6 then
 				isDragging = true
-				local cam = Services.Workspace.CurrentCamera or Camera
 				local delta = input.Position - dragStartScreen
-				local vp = cam.ViewportSize
-				local newX = math.clamp(initBtnPos.X.Offset + delta.X, 0, math.max(0, vp.X - btn.AbsoluteSize.X))
-				local newY = math.clamp(initBtnPos.Y.Offset + delta.Y, 0, math.max(0, vp.Y - btn.AbsoluteSize.Y))
+				local newX, newY = clampCoords(initBtnPos.X.Offset + delta.X, initBtnPos.Y.Offset + delta.Y, 36, 36)
 				btn.Position = UDim2.new(0, newX, 0, newY)
 			end
 		end
@@ -5512,7 +5651,7 @@ local function createQuickBtn(name, shortText, onClick, isActionBtn)
 						end
 					end
 				end
-				setSavedUDim2("Quick_" .. name, btn.Position)
+				setSavedUDim2("Quick_" .. name, btn.Position, 36, 36)
 			end
 			startPos, isDragging, dragStartScreen = nil, false, nil
 		end
@@ -5663,276 +5802,287 @@ local function findRoofTopAbove(hitPos, hitNormal, halfHeight, filter)
 	if upHit and upHit.Normal.Y >= 0.55 and isWalkableSurface(upHit.Instance) then
 		local safeSurface = pullPointInwardFromEdge(upHit.Position, hitNormal, halfHeight, params)
 		if hasClearanceAbove(safeSurface, halfHeight, params) then
-			return safeSurface + Vector3.new(0, halfHeight + 0.08, 0)
+			return safeSurface + Vector3.new(0, halfHeight + 0.55, 0)
 		end
 	end
 
-	local edgeHit = Services.Workspace:Raycast(hitPos + Vector3.new(0, 6.0, 0), Vector3.new(0, -6.5, 0), params)
-	if edgeHit and edgeHit.Normal.Y >= 0.55 and isWalkableSurface(edgeHit.Instance) then
-		local safeSurface = pullPointInwardFromEdge(edgeHit.Position, hitNormal, halfHeight, params)
-		if hasClearanceAbove(safeSurface, halfHeight, params) then
-			return safeSurface + Vector3.new(0, halfHeight + 0.08, 0)
+	local horiz = Vector3.new(hitNormal.X, 0, hitNormal.Z)
+	if horiz.Magnitude > 0.05 then
+		local pushDir = -horiz.Unit
+		local abovePos = hitPos + Vector3.new(0, 2.2, 0) + (pushDir * 1.4)
+		local floorDown = Services.Workspace:Raycast(abovePos, Vector3.new(0, -6.5, 0), params)
+		if floorDown and floorDown.Normal.Y >= 0.55 and isWalkableSurface(floorDown.Instance) then
+			local safeSurface = pullPointInwardFromEdge(floorDown.Position, hitNormal, halfHeight, params)
+			if hasClearanceAbove(safeSurface, halfHeight, params) then
+				return safeSurface + Vector3.new(0, halfHeight + 0.55, 0)
+			end
 		end
 	end
 
 	return nil
 end
 
-local function TeleportAt(screenPos, isViewportSpace)
-	local ray = buildCameraRay(screenPos, isViewportSpace)
-	if not ray then return end
-	local result = raycastIgnoringDeleted(ray.Origin, ray.Direction * 1500)
-	if not result then return end
+local function computeSmartTeleportCFrame(result, rayOrigin, rayDir, char, hrp)
+	local hitPos = result.Position
+	local hitNormal = result.Normal
+	local halfHeight = (hrp.Size.Y * 0.5) + 1.5
 
-	local char = LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not hrp then return end
-
-	local halfHeight = (hum and hum.RigType == Enum.HumanoidRigType.R6)
-		and (2 + hrp.Size.Y * 0.5)
-		or ((hum and hum.HipHeight or 2) + hrp.Size.Y * 0.5)
-
-	local cam = Services.Workspace.CurrentCamera
-	local filter = { LocalPlayer.Character, cam }
+	local filter = {char, Services.Workspace.CurrentCamera}
 	for _, p in ipairs(Services.Players:GetPlayers()) do
 		if p.Character then table.insert(filter, p.Character) end
 	end
 	for _, data in ipairs(Modules.deletedPartsMemory) do
 		if data.part and data.part.Parent then table.insert(filter, data.part) end
 	end
+	local params = RaycastParams.new()
+	params.FilterDescendantsInstances = filter
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
 
-	local isCeilingFromBelow = (result.Normal.Y <= -0.35)
-		or (result.Position.Y > hrp.Position.Y + 2.2 and result.Normal.Y < 0.35)
+	local targetPos = nil
 
-	if isCeilingFromBelow then
-		local roofTopPos = findRoofTopAbove(result.Position, result.Normal, halfHeight, filter)
-		if roofTopPos then
-			Funcs.SafeTeleport(CFrame.new(roofTopPos) * hrp.CFrame.Rotation)
-			return
-		end
-	end
-
-	local isHorizontalWall = (math.abs(result.Normal.Y) < 0.35)
-	if not isHorizontalWall then
-		local edgeTopPos = findRoofTopAbove(result.Position, result.Normal, halfHeight, filter)
-		if edgeTopPos then
-			Funcs.SafeTeleport(CFrame.new(edgeTopPos) * hrp.CFrame.Rotation)
-			return
-		end
+	if hitNormal.Y >= 0.55 then
+		local safeSurface = pullPointInwardFromEdge(hitPos, Vector3.zero, halfHeight, params)
+		targetPos = safeSurface + Vector3.new(0, halfHeight + 0.35, 0)
+	elseif hitNormal.Y <= -0.45 then
+		local roofPos = findRoofTopAbove(hitPos, hitNormal, halfHeight, filter)
+		targetPos = roofPos or (hitPos + Vector3.new(0, -halfHeight - 0.5, 0))
 	else
-		local params = RaycastParams.new()
-		params.FilterDescendantsInstances = filter
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		params.IgnoreWater = true
+		local roofPos = findRoofTopAbove(hitPos, hitNormal, halfHeight, filter)
+		if roofPos then
+			targetPos = roofPos
+		else
+			local horizNormal = Vector3.new(hitNormal.X, 0, hitNormal.Z)
+			local pushDir = (horizNormal.Magnitude > 0.05) and horizNormal.Unit or (-rayDir.Unit)
+			local wallOffsetPos = hitPos + (pushDir * 2.2) + Vector3.new(0, 1.0, 0)
 
-		local rimCheck = Services.Workspace:Raycast(result.Position + Vector3.new(0, 5.0, 0), Vector3.new(0, -5.2, 0), params)
-		if rimCheck and rimCheck.Normal.Y >= 0.55 and isWalkableSurface(rimCheck.Instance) then
-			local safeSurface = pullPointInwardFromEdge(rimCheck.Position, result.Normal, halfHeight, params)
-			if hasClearanceAbove(safeSurface, halfHeight, params) then
-				Funcs.SafeTeleport(CFrame.new(safeSurface + Vector3.new(0, halfHeight + 0.08, 0)) * hrp.CFrame.Rotation)
-				return
+			local downCheck = Services.Workspace:Raycast(wallOffsetPos, Vector3.new(0, -14, 0), params)
+			if downCheck and downCheck.Normal.Y >= 0.55 and isWalkableSurface(downCheck.Instance) then
+				local safeSurface = pullPointInwardFromEdge(downCheck.Position, hitNormal, halfHeight, params)
+				targetPos = safeSurface + Vector3.new(0, halfHeight + 0.35, 0)
+			else
+				targetPos = hitPos + (pushDir * 2.2)
 			end
 		end
 	end
 
-	local targetPos
-	if result.Normal.Y >= 0.5 then
-		targetPos = result.Position + Vector3.new(0, halfHeight + 0.05, 0)
-	else
-		targetPos = result.Position + (result.Normal * 1.6) + Vector3.new(0, halfHeight * 0.5, 0)
+	local cam = Services.Workspace.CurrentCamera
+	local lookDir = cam and cam.CFrame.LookVector or hrp.CFrame.LookVector
+	local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
+	if flatLook.Magnitude > 0.01 then
+		return CFrame.lookAt(targetPos, targetPos + flatLook.Unit)
 	end
-
-	Funcs.SafeTeleport(CFrame.new(targetPos) * hrp.CFrame.Rotation)
+	return CFrame.new(targetPos)
 end
 
-local lastAirJumpTick = 0
-
-local function triggerInfiniteJump()
-	if Runtime.attachedPlayer then
-		Funcs.detachPlayer(true)
-		return
-	end
-	if not State.InfJump then return end
-
-	local now = os.clock()
-	if (now - lastAirJumpTick) < 0.14 then return end
-
+local function TeleportToScreenPos(screenPos, isViewportSpace)
 	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hum or not hrp or hum.Health <= 0 then return end
+	if not hrp then return end
 
-	if hum.Sit then
-		hum.Sit = false
-	end
+	local ray = buildCameraRay(screenPos, isViewportSpace)
+	if not ray then return end
 
-	local jumpPower = hum.UseJumpPower
-		and (hum.JumpPower > 0 and hum.JumpPower or 50)
-		or math.sqrt(2 * Services.Workspace.Gravity * (hum.JumpHeight > 0 and hum.JumpHeight or 7.2))
+	local result = raycastIgnoringDeleted(ray.Origin, ray.Direction * 1500)
+	if not result then return end
 
-	if hum.FloorMaterial == Enum.Material.Air then
-		lastAirJumpTick = now
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		hrp.AssemblyLinearVelocity = Vector3.new(
-			hrp.AssemblyLinearVelocity.X,
-			math.max(jumpPower, 48),
-			hrp.AssemblyLinearVelocity.Z
-		)
-	else
-		lastAirJumpTick = now
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-	end
+	local targetCF = computeSmartTeleportCFrame(result, ray.Origin, ray.Direction, char, hrp)
+	Funcs.SafeTeleport(targetCF)
 end
 
-HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
-	if Runtime.hubUnloaded then return end
-	triggerInfiniteJump()
-end))
-
-local function isKeyMatch(codeName, bindName)
-	return bindName and bindName ~= "" and bindName ~= "None" and codeName == bindName
+local function getPointerScreenPos(input)
+	if input and input.Position then
+		local p = input.Position
+		if (p.X ~= 0 or p.Y ~= 0) then
+			return Vector2.new(p.X, p.Y), false
+		end
+	end
+	local mouseLoc = Services.UserInputService:GetMouseLocation()
+	return Vector2.new(mouseLoc.X, mouseLoc.Y), true
 end
 
-local function executeBindAction(bindToken)
-	if not bindToken or bindToken == "" or bindToken == "None" then return end
-	local kb = Config.Keybinds
-	if isKeyMatch(bindToken, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
-	if isKeyMatch(bindToken, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
-	if isKeyMatch(bindToken, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
-	if isKeyMatch(bindToken, kb.AntiSeats)  then Funcs.setFeatureState("AntiSeats",  not State.AntiSeats) end
-	if isKeyMatch(bindToken, kb.Fly)        then Funcs.setFeatureState("Fly",        not State.Fly) end
-	if isKeyMatch(bindToken, kb.FreeCam)    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
-	if isKeyMatch(bindToken, kb.Fullbright) then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
-	if isKeyMatch(bindToken, kb.NoFog)      then Funcs.setFeatureState("NoFog",      not State.NoFog) end
-	if isKeyMatch(bindToken, kb.XRay)       then Funcs.setFeatureState("FPXRay",     not State.FPXRay) end
-	if isKeyMatch(bindToken, kb.ESP)        then Funcs.setFeatureState("ESP",        not State.ESP) end
-	if isKeyMatch(bindToken, kb.InfJump)    then Funcs.setFeatureState("InfJump",    not State.InfJump) end
-	if isKeyMatch(bindToken, kb.Delete)     then Funcs.setFeatureState("DeleteMode", not State.DeleteMode) end
-	if isKeyMatch(bindToken, kb.Restore)    then Funcs.RestoreMap() end
-	if not isTouchDevice and isKeyMatch(bindToken, kb.Teleport) then
-		local mouseLoc = Services.UserInputService:GetMouseLocation()
-		TeleportAt(mouseLoc, true)
+local function triggerActionByName(actionName)
+	if actionName == "Teleport" then
+		if not isTouchDevice then
+			local pos, isVp = getPointerScreenPos(nil)
+			TeleportToScreenPos(pos, isVp)
+		end
+	elseif actionName == "Invisicam" then
+		Funcs.setFeatureState("Invisicam", not State.Invisicam)
+	elseif actionName == "Noclip" then
+		Funcs.setFeatureState("Noclip", not State.Noclip)
+	elseif actionName == "AntiVoid" then
+		Funcs.setFeatureState("AntiVoid", not State.AntiVoid)
+	elseif actionName == "AntiSeats" then
+		Funcs.setFeatureState("AntiSeats", not State.AntiSeats)
+	elseif actionName == "Fly" then
+		Funcs.setFeatureState("Fly", not State.Fly)
+	elseif actionName == "FreeCam" then
+		Funcs.setFeatureState("FreeCam", not State.FreeCam)
+	elseif actionName == "Fullbright" then
+		Funcs.setFeatureState("Fullbright", not State.Fullbright)
+	elseif actionName == "NoFog" then
+		Funcs.setFeatureState("NoFog", not State.NoFog)
+	elseif actionName == "XRay" then
+		Funcs.setFeatureState("FPXRay", not State.FPXRay)
+	elseif actionName == "ESP" then
+		Funcs.setFeatureState("ESP", not State.ESP)
+	elseif actionName == "InfJump" then
+		Funcs.setFeatureState("InfJump", not State.InfJump)
+	elseif actionName == "Delete" then
+		Funcs.setFeatureState("DeleteMode", not State.DeleteMode)
+	elseif actionName == "Restore" then
+		Funcs.RestoreMap()
 	end
 end
 
 HubMaid:GiveTask(Services.UserInputService.InputBegan:Connect(function(input, gp)
-	if Runtime.hubUnloaded then return end
-	if Runtime.listeningFor then return end
+	if not Runtime.isReady or Runtime.hubUnloaded then return end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton4
+		or input.UserInputType == Enum.UserInputType.MouseButton5
+		or input.UserInputType == Enum.UserInputType.MouseButton3 then
+		if Runtime.listeningFor then return end
+		local btnName = input.UserInputType.Name
+		for actionName, boundName in pairs(Config.Keybinds) do
+			if boundName == btnName then
+				triggerActionByName(actionName)
+			end
+		end
+		return
+	end
+
 	if gp then return end
 
 	if input.UserInputType == Enum.UserInputType.Keyboard then
-		if input.KeyCode == Enum.KeyCode.Space then
-			triggerInfiniteJump()
-		end
-		executeBindAction(input.KeyCode.Name)
-
-	elseif input.UserInputType == Enum.UserInputType.MouseButton4
-		or input.UserInputType == Enum.UserInputType.MouseButton5
-		or input.UserInputType == Enum.UserInputType.MouseButton3 then
-		executeBindAction(input.UserInputType.Name)
-
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-		if State.DeleteMode then
-			DeletePartAt(input.Position, false)
-		end
-
-	elseif input.UserInputType == Enum.UserInputType.Touch then
-		if State.DeleteMode then
-			DeletePartAt(input.Position, false)
-		elseif isTouchDevice and State.TPS then
-			TeleportAt(input.Position, false)
-		end
-	end
-end))
-
-HubMaid:GiveTask(Services.Players.PlayerAdded:Connect(function(plr)
-	if Runtime.hubUnloaded then return end
-	Funcs.createPlayerRow(plr)
-	Funcs.setupPlayerTracker(plr)
-	Funcs.rebuildXRayFilter()
-	Funcs.checkPlayerAdmin(plr)
-	if Runtime.muteAllActive then
-		Funcs.setPlayerMuted(plr, true)
-	end
-	if State.HitboxExpander then
-		task.delay(0.5, function()
-			if State.HitboxExpander and not Runtime.hubUnloaded then
-				Funcs.applyHitboxToPlayer(plr)
+		if Runtime.listeningFor then return end
+		local keyName = input.KeyCode.Name
+		for actionName, boundName in pairs(Config.Keybinds) do
+			if boundName == keyName then
+				triggerActionByName(actionName)
 			end
-		end)
+		end
+		return
+	end
+
+	if isTouchDevice and input.UserInputType == Enum.UserInputType.Touch then
+		if State.DeleteMode then
+			DeletePartAt(input.Position, false)
+		elseif State.TPS then
+			TeleportToScreenPos(input.Position, false)
+		end
+	elseif not isTouchDevice and input.UserInputType == Enum.UserInputType.MouseButton1 and State.DeleteMode then
+		DeletePartAt(input.Position, false)
 	end
 end))
 
-HubMaid:GiveTask(Services.Players.PlayerRemoving:Connect(function(plr)
+HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
+	if not Runtime.isReady or not State.InfJump or Runtime.hubUnloaded then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hum and hrp and hum.Health > 0 and not hum.PlatformStand then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		local jumpVel = (hum.UseJumpPower ~= false) and (hum.JumpPower or 50) or (hum.JumpHeight and math.sqrt(2 * Services.Workspace.Gravity * hum.JumpHeight) or 50)
+		hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, math.max(jumpVel, 45), hrp.AssemblyLinearVelocity.Z)
+	end
+end))
+
+HubMaid:GiveTask(Services.Players.PlayerAdded:Connect(function(p)
 	if Runtime.hubUnloaded then return end
-	if Runtime.spectatingPlayer == plr then Funcs.resetSpectate() end
-	if Runtime.attachedPlayer == plr then Funcs.detachPlayer(false) end
-	Modules.mutedPlayers[plr.UserId] = nil
-	if Modules.muteCharConns[plr] then
-		Stealth.Disconnect(Modules.muteCharConns[plr])
-		Modules.muteCharConns[plr] = nil
-	end
-	if Modules.playerCards[plr] then
-		Modules.playerCards[plr].Row:Destroy()
-		Modules.playerCards[plr] = nil
-	end
-	if Modules.espCharConns[plr] then
-		Stealth.Disconnect(Modules.espCharConns[plr])
-		Modules.espCharConns[plr] = nil
-	end
-	Funcs.removeESPEntry(plr)
+	Funcs.createPlayerRow(p)
+	Funcs.setupPlayerTracker(p)
 	Funcs.rebuildXRayFilter()
+	Funcs.checkPlayerAdmin(p)
+	if State.ESP then Funcs.refreshESPBillboards() end
+end))
+
+HubMaid:GiveTask(Services.Players.PlayerRemoving:Connect(function(p)
+	if Runtime.hubUnloaded then return end
+	if Runtime.spectatingPlayer == p then Funcs.resetSpectate() end
+	if Runtime.attachedPlayer == p and Funcs.detachPlayer then Funcs.detachPlayer(false) end
+	if Modules.playerCards[p] then
+		Modules.playerCards[p].Row:Destroy()
+		Modules.playerCards[p] = nil
+	end
+	if Modules.espCharConns[p] then
+		Stealth.Disconnect(Modules.espCharConns[p])
+		Modules.espCharConns[p] = nil
+	end
+	if Modules.muteCharConns[p] then
+		Stealth.Disconnect(Modules.muteCharConns[p])
+		Modules.muteCharConns[p] = nil
+	end
+	Modules.mutedPlayers[p.UserId] = nil
+	Modules.detectedAdmins[p.UserId] = nil
+	Funcs.removeESPEntry(p)
+	Funcs.rebuildXRayFilter()
+	if State.ESP then Funcs.refreshESPBillboards() end
 end))
 
 HubMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(function(char)
 	if Runtime.hubUnloaded then return end
-	Funcs.rebuildXRayFilter()
-	Funcs.cacheCharacterParts(char)
+	Modules.lastSafeCFrame = nil
 	Funcs.bindCharacterDeathTracker(char)
+	cleanupFlyPhysics()
+	cleanupAttachGravity()
+	cleanupSitAnimation()
 	if Runtime.attachedPlayer and Funcs.detachPlayer then
 		Runtime.attachedPlayer = nil
-		Stealth.Disconnect(Modules.attachSteppedConn)
-		Modules.attachSteppedConn = nil
-		Stealth.Disconnect(Modules.attachHeartbeatConn)
-		Modules.attachHeartbeatConn = nil
-		Stealth.Disconnect(Modules.attachRenderConn)
-		Modules.attachRenderConn = nil
-		cleanupAttachGravity()
-		cleanupSitAnimation()
-		setLocalAttachCollision(false)
 		if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
 	end
-	if State.Fly then
-		task.wait(0.4)
-		if State.Fly and not Runtime.hubUnloaded then Funcs.toggleFly(true) end
-	end
-	if State.Noclip then
-		task.wait(0.2)
-		if State.Noclip and not Runtime.hubUnloaded then Funcs.toggleNoclip(true) end
-	end
-	if State.AntiSeats then
-		task.wait(0.2)
-		if State.AntiSeats and not Runtime.hubUnloaded then Funcs.toggleAntiSeats(true) end
-	end
-	if State.ESP then
-		task.wait(0.25)
-		if State.ESP and not Runtime.hubUnloaded then Funcs.refreshESPBillboards() end
-	end
+	if State.Fly then task.wait(0.2); Funcs.toggleFly(true) end
+	Funcs.cacheCharacterParts(char)
+	Funcs.rebuildXRayFilter()
+	task.wait(0.2)
+	if State.ESP then Funcs.refreshESPBillboards() end
+end))
+
+HubMaid:GiveTask(Services.Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	Camera = Services.Workspace.CurrentCamera
+	Funcs.rebuildXRayFilter()
 end))
 
 -- ==========================================
--- 🚀 ACTIVACIÓN FINAL DEL HUB
+-- 🚀 FINALIZACIÓN DE CARGA Y ACTIVACIÓN DE INTERFAZ
 -- ==========================================
+setLoaderStage("Aplicando perfil", 0.99)
 UI.selectTab("Mov.")
-if Config.FPSBooster == true then
+Funcs.updatePlayersSubTabVisuals()
+Funcs.updateMuteVisuals()
+Funcs.updateAttachVisuals()
+
+if Config.FPSBooster then
 	Funcs.toggleFPSBooster(true)
 end
-if Config.AdminDetector ~= false then
-	task.defer(Funcs.scanAllAdmins)
+
+if Config.AdminDetector then
+	Funcs.scanAllAdmins()
 end
+
+for _, fn in ipairs(ThemeCallbacks) do
+	pcall(fn, THEME)
+end
+
+local totalSeconds = math.max(0.1, os.clock() - loadStartClock)
+setLoaderStage(string.format("Listo en %.1fs", totalSeconds), 1.0)
+loaderBarFill.Size = UDim2.new(1, 0, 1, 0)
+loaderBarFill.BackgroundColor3 = THEME.AccentGreen
+loaderStroke.Color = THEME.AccentGreen
+loaderLabel.Text = string.format("◈ Listo en %.1fs (100%%)", totalSeconds)
+
 Runtime.isReady = true
-UI.MiniBtn.Text = "◈"
-UI.MiniBtn.TextSize = 15
-UI.MiniBtn.TextColor3 = THEME.Accent
-UI.miniStroke.Color = THEME.Accent
+mini.Text = "◈"
+mini.TextColor3 = THEME.Accent
+miniSt.Color = THEME.Accent
+
+if loaderTimerConn then
+	Stealth.Disconnect(loaderTimerConn)
+	loaderTimerConn = nil
+end
+
+task.delay(1.8, function()
+	if loaderPill and loaderPill.Parent then
+		pcall(function() loaderPill:Destroy() end)
+	end
+end)
