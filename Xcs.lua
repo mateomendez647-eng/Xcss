@@ -120,7 +120,7 @@ function Maid:DoCleaning()
         elseif t == "Instance" then
             pcall(function() taskObj:Destroy() end)
         elseif t == "function" then
-            pcall(taskObj)
+            pcall(function() taskObj() end)
         elseif type(taskObj) == "table" and taskObj.Destroy then
             pcall(function() taskObj:Destroy() end)
         end
@@ -2668,12 +2668,21 @@ do
     local lastInfJumpTime = 0
     local infJumpStateConn = nil
 
+    local function getDesiredJumpVelocity(hum)
+        if not hum then return 50 end
+        if hum.UseJumpPower then
+            return math.max(50, hum.JumpPower or 50)
+        end
+        local jumpHeight = math.max(1, hum.JumpHeight or 7.2)
+        return math.max(46, math.sqrt(2 * Services.Workspace.Gravity * jumpHeight))
+    end
+
     local function triggerInfiniteJump()
         if not State.InfJump or Runtime.hubUnloaded then return end
-        if Runtime.attachedPlayer then return end
+        if Runtime.attachedPlayer or State.Fly or State.FreeCam then return end
 
         local now = os.clock()
-        if (now - lastInfJumpTime) < 0.14 then return end
+        if (now - lastInfJumpTime) < 0.06 then return end
         lastInfJumpTime = now
 
         local char = LocalPlayer.Character
@@ -2683,18 +2692,13 @@ do
         if hum.PlatformStand or hum.Sit then return end
 
         pcall(function()
+            hum.Sit = false
             hum:ChangeState(Enum.HumanoidStateType.Jumping)
         end)
 
-        local jumpVel
-        if hum.UseJumpPower then
-            jumpVel = math.max(50, hum.JumpPower or 50)
-        else
-            jumpVel = math.sqrt(2 * Services.Workspace.Gravity * math.max(1, hum.JumpHeight or 7.2))
-        end
-
+        local jumpVel = getDesiredJumpVelocity(hum)
         local curVel = hrp.AssemblyLinearVelocity
-        hrp.AssemblyLinearVelocity = Vector3.new(curVel.X, math.max(jumpVel, 46), curVel.Z)
+        hrp.AssemblyLinearVelocity = Vector3.new(curVel.X, jumpVel, curVel.Z)
     end
 
     function Funcs.bindInfJumpCharacter(char)
@@ -2707,7 +2711,7 @@ do
 
         infJumpStateConn = hum.StateChanged:Connect(function(oldState, newState)
             if not State.InfJump or Runtime.hubUnloaded then return end
-            if Runtime.attachedPlayer then return end
+            if Runtime.attachedPlayer or State.Fly or State.FreeCam then return end
             if (oldState == Enum.HumanoidStateType.Freefall or oldState == Enum.HumanoidStateType.Falling)
                 and newState == Enum.HumanoidStateType.Jumping then
                 triggerInfiniteJump()
