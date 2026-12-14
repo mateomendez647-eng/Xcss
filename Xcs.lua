@@ -1765,8 +1765,11 @@ do
 
         Runtime.attachedPlayer = targetPlayer
         Stealth.Disconnect(Modules.attachSteppedConn)
+        Modules.attachSteppedConn = nil
         Stealth.Disconnect(Modules.attachHeartbeatConn)
+        Modules.attachHeartbeatConn = nil
         Stealth.Disconnect(Modules.attachRenderConn)
+        Modules.attachRenderConn = nil
         cleanupAttachGravity()
         cleanupSitAnimation()
 
@@ -1955,7 +1958,7 @@ do
             pcall(function()
                 LocalPlayer.CameraMode = Enum.CameraMode.Classic
                 LocalPlayer.DevComputerCameraMode = Enum.CameraMode.Classic
-                LocalPlayer.DevTouchCameraMode = Enum.DevTouchCameraMode.Classic
+                LocalPlayer.DevTouchCameraMode = Enum.CameraMode.Classic
             end)
             Stealth.Disconnect(Modules.thirdPersonConn)
             Modules.thirdPersonConn = Services.RunService.RenderStepped:Connect(function()
@@ -5299,7 +5302,7 @@ do
 
         for _ = 1, 10 do
             local result = Services.Workspace:Raycast(currentOrigin, unitDir * remainingDist, params)
-            if not result then return nil end
+            if not result then return nil, params end
 
             local hit = result.Instance
             if hit and hit:IsA("BasePart") and not hit.CanCollide and hit.Transparency >= 0.85 then
@@ -5307,13 +5310,13 @@ do
                 params.FilterDescendantsInstances = filter
                 local traveled = (result.Position - currentOrigin).Magnitude
                 remainingDist -= (traveled + 0.05)
-                if remainingDist <= 0 then return nil end
+                if remainingDist <= 0 then return nil, params end
                 currentOrigin = result.Position + unitDir * 0.05
             else
-                return result
+                return result, params
             end
         end
-        return nil
+        return nil, params
     end
 
     local function buildCameraRay(screenPos, isViewportSpace)
@@ -5338,10 +5341,62 @@ do
         end
     end
 
+    local function findCeilingTop(hitPos, hitNormal, halfHeight, rayParams)
+        local dirNormal = (hitNormal.Magnitude > 0.001) and hitNormal.Unit or Vector3.new(0, -1, 0)
+        local probeOrigin = hitPos + (dirNormal * 0.25) + Vector3.new(0, 0.2, 0)
+        local maxRoofThickness = 45
+
+        local upHit = Services.Workspace:Raycast(probeOrigin, Vector3.new(0, maxRoofThickness, 0), rayParams)
+        if upHit and upHit.Normal.Y >= 0.5 then
+            return upHit.Position + Vector3.new(0, halfHeight + 0.08, 0)
+        end
+
+        local topScanStart = hitPos + Vector3.new(0, 12, 0)
+        local downHit = Services.Workspace:Raycast(topScanStart, Vector3.new(0, -12.5, 0), rayParams)
+        if downHit and downHit.Normal.Y >= 0.5 then
+            return downHit.Position + Vector3.new(0, halfHeight + 0.08, 0)
+        end
+
+        return nil
+    end
+
+    local function findWallTopLedge(hitPos, hitNormal, halfHeight, rayParams)
+        local flatNormal = Vector3.new(hitNormal.X, 0, hitNormal.Z)
+        local pushDir = (flatNormal.Magnitude > 0.001) and (-flatNormal.Unit) or Vector3.zero
+
+        local stepOffsets = { 0.8, 1.8, 3.2 }
+        local scanHeights = { 10, 22, 40 }
+
+        for _, maxUp in ipairs(scanHeights) do
+            local clearProbe = Services.Workspace:Raycast(hitPos + Vector3.new(0, 0.5, 0), Vector3.new(0, maxUp, 0), rayParams)
+            local allowedUp = clearProbe and math.max(1.5, clearProbe.Distance - 0.5) or maxUp
+
+            for _, stepDist in ipairs(stepOffsets) do
+                local topOrigin = hitPos + Vector3.new(0, allowedUp, 0) + (pushDir * stepDist)
+                local downResult = Services.Workspace:Raycast(topOrigin, Vector3.new(0, -(allowedUp + 2.0), 0), rayParams)
+
+                if downResult and downResult.Normal.Y >= 0.5 then
+                    local candidatePos = downResult.Position + Vector3.new(0, halfHeight + 0.08, 0)
+
+                    local headClear = Services.Workspace:Raycast(
+                        candidatePos - Vector3.new(0, halfHeight * 0.5, 0),
+                        Vector3.new(0, halfHeight + 1.5, 0),
+                        rayParams
+                    )
+                    if not headClear then
+                        return candidatePos
+                    end
+                end
+            end
+        end
+
+        return nil
+    end
+
     local function TeleportAt(screenPos, isViewportSpace)
         local ray = buildCameraRay(screenPos, isViewportSpace)
         if not ray then return end
-        local result = raycastIgnoringDeleted(ray.Origin, ray.Direction * 1500)
+        local result, rayParams = raycastIgnoringDeleted(ray.Origin, ray.Direction * 1500)
         if not result then return end
 
         local char = LocalPlayer.Character
@@ -5353,11 +5408,22 @@ do
             and (2 + hrp.Size.Y * 0.5)
             or ((hum and hum.HipHeight or 2) + hrp.Size.Y * 0.5)
 
-        local targetPos
-        if result.Normal.Y >= 0.5 then
-            targetPos = result.Position + Vector3.new(0, halfHeight + 0.05, 0)
-        else
-            targetPos = result.Position + (result.Normal * 1.6) + Vector3.new(0, halfHeight * 0.5, 0)
+        local targetPos = nil
+
+        if result.Normal.Y <= -0.5 or (ray.Direction.Y > 0.55 and result.Normal.Y < 0.5) then
+            targetPos = findCeilingTop(result.Position, result.Normal, halfHeight, rayParams)
+        end
+
+        if not targetPos and result.Normal.Y < 0.5 then
+            targetPos = findWallTopLedge(result.Position, result.Normal, halfHeight, rayParams)
+        end
+
+        if not targetPos then
+            if result.Normal.Y >= 0.5 then
+                targetPos = result.Position + Vector3.new(0, halfHeight + 0.05, 0)
+            else
+                targetPos = result.Position + (result.Normal * 1.6) + Vector3.new(0, halfHeight * 0.5, 0)
+            end
         end
 
         Funcs.SafeTeleport(CFrame.new(targetPos) * hrp.CFrame.Rotation)
@@ -5513,4 +5579,3 @@ Runtime.isReady = true
 UI.MiniBtn.Text = "xcs"
 UI.MiniBtn.TextColor3 = THEME.Accent
 UI.miniStroke.Color = THEME.Accent
-
