@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.9.0 - Full Modular & Delta Safe)
--- Blindaje Total + ESP Contornos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android + Perfiles por Juego
+-- HUB: xcs (Neon Glass v3.9.1 - Full Modular & Delta Safe)
+-- Blindaje Total + ESP Contornos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android + Perfiles por Juego + Mouse Side Buttons
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -3197,7 +3197,7 @@ scaler.Scale = Config.UiScale
 
 local header = Stealth.New("TextButton", mainFrame)
 header.Size = UDim2.new(1, 0, 0, 32)
-header.Text = "   ◈ xcs Hub  v3.9.0"
+header.Text = "   ◈ xcs Hub  v3.9.1"
 header.Font = Enum.Font.GothamBold
 header.TextSize = 11
 header.TextXAlignment = Enum.TextXAlignment.Left
@@ -3603,7 +3603,7 @@ function UI.CreateTab(name, icon)
         local stroke = UI.applyNeonStroke(card, THEME.Accent, 0.8, 1)
 
         local label = Stealth.New("TextLabel", card)
-        label.Size = UDim2.new(0.58, 0, 1, 0)
+        label.Size = UDim2.new(0.52, 0, 1, 0)
         label.Position = UDim2.new(0, 9, 0, 0)
         label.BackgroundTransparency = 1
         label.Text = opts.Title
@@ -3613,11 +3613,12 @@ function UI.CreateTab(name, icon)
         label.TextXAlignment = Enum.TextXAlignment.Left
 
         local box = Stealth.New("TextButton", card)
-        box.Size = UDim2.new(0, 46, 0, 18)
-        box.Position = UDim2.new(1, -76, 0.5, -9)
+        box.Size = UDim2.new(0, 66, 0, 18)
+        box.Position = UDim2.new(1, -96, 0.5, -9)
         box.Text = Config.Keybinds[opts.KeyName] or "None"
         box.Font = Enum.Font.GothamBold
-        box.TextSize = 8
+        box.TextSize = 7
+        box.TextTruncate = Enum.TextTruncate.AtEnd
         Stealth.New("UICorner", box).CornerRadius = UDim.new(0, 5)
         local boxStroke = UI.applyNeonStroke(box, THEME.Accent, 0.5, 1)
 
@@ -3653,12 +3654,18 @@ function UI.CreateTab(name, icon)
 
         local activeConn = nil
 
-        clearBtn.MouseButton1Click:Connect(function()
+        local function finishKeybindCapture(newBind)
+            if newBind ~= nil then
+                Config.Keybinds[opts.KeyName] = newBind
+                saveStore()
+            end
+            Runtime.listeningFor = nil
             if activeConn then activeConn:Disconnect(); activeConn = nil end
-            if Runtime.listeningFor == opts.KeyName then Runtime.listeningFor = nil end
-            Config.Keybinds[opts.KeyName] = "None"
-            saveStore()
             refreshKeyVisual()
+        end
+
+        clearBtn.MouseButton1Click:Connect(function()
+            finishKeybindCapture("None")
         end)
 
         box.MouseButton1Click:Connect(function()
@@ -3668,19 +3675,22 @@ function UI.CreateTab(name, icon)
             box.BackgroundColor3 = THEME.AccentAmber
             box.TextColor3 = THEME.TextMain
 
+            task.wait(0.08)
+            if Runtime.listeningFor ~= opts.KeyName then return end
+
             activeConn = Services.UserInputService.InputBegan:Connect(function(input, gp)
                 if gp then return end
                 if input.UserInputType == Enum.UserInputType.Keyboard then
                     local kc = input.KeyCode
                     if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Delete or kc == Enum.KeyCode.Escape then
-                        Config.Keybinds[opts.KeyName] = "None"
+                        finishKeybindCapture("None")
                     else
-                        Config.Keybinds[opts.KeyName] = kc.Name
+                        finishKeybindCapture(kc.Name)
                     end
-                    saveStore()
-                    Runtime.listeningFor = nil
-                    if activeConn then activeConn:Disconnect(); activeConn = nil end
-                    refreshKeyVisual()
+                elseif input.UserInputType == Enum.UserInputType.MouseButton4
+                    or input.UserInputType == Enum.UserInputType.MouseButton5
+                    or input.UserInputType == Enum.UserInputType.MouseButton3 then
+                    finishKeybindCapture(input.UserInputType.Name)
                 end
             end)
         end)
@@ -5348,22 +5358,22 @@ for _, item in ipairs(quickSpecs) do
     end
 end
 
-TabConfig:AddSection("Atajos de Teclado (PC) — ✕ para quitar")
+TabConfig:AddSection("Atajos Teclado y Mouse (MB4/MB5) — ✕ quitar")
 local keybindSpecs = {
-    {Title = "Tecla TP (PC)",      KeyName = "Teleport", DesktopOnly = true},
-    {Title = "Tecla Invisicam",    KeyName = "Invisicam"},
-    {Title = "Tecla Noclip",       KeyName = "Noclip"},
-    {Title = "Tecla Anti-Void",    KeyName = "AntiVoid"},
-    {Title = "Tecla Anti-Sillas",  KeyName = "AntiSeats"},
-    {Title = "Tecla Fly",          KeyName = "Fly"},
-    {Title = "Tecla Free Cam",     KeyName = "FreeCam"},
-    {Title = "Tecla Fullbright",   KeyName = "Fullbright"},
-    {Title = "Tecla Anti-Niebla",  KeyName = "NoFog"},
-    {Title = "Tecla X-Ray",        KeyName = "XRay"},
-    {Title = "Tecla ESP",          KeyName = "ESP"},
-    {Title = "Tecla Inf Jump",     KeyName = "InfJump"},
-    {Title = "Tecla Borrador",     KeyName = "Delete"},
-    {Title = "Tecla Restaurar",    KeyName = "Restore"},
+    {Title = "Atajo TP (PC/Mouse)",   KeyName = "Teleport", DesktopOnly = true},
+    {Title = "Atajo Invisicam",       KeyName = "Invisicam"},
+    {Title = "Atajo Noclip",          KeyName = "Noclip"},
+    {Title = "Atajo Anti-Void",       KeyName = "AntiVoid"},
+    {Title = "Atajo Anti-Sillas",     KeyName = "AntiSeats"},
+    {Title = "Atajo Fly",             KeyName = "Fly"},
+    {Title = "Atajo Free Cam",        KeyName = "FreeCam"},
+    {Title = "Atajo Fullbright",      KeyName = "Fullbright"},
+    {Title = "Atajo Anti-Niebla",     KeyName = "NoFog"},
+    {Title = "Atajo X-Ray",           KeyName = "XRay"},
+    {Title = "Atajo ESP",             KeyName = "ESP"},
+    {Title = "Atajo Inf Jump",        KeyName = "InfJump"},
+    {Title = "Atajo Borrador",        KeyName = "Delete"},
+    {Title = "Atajo Restaurar",       KeyName = "Restore"},
 }
 
 for _, kb in ipairs(keybindSpecs) do
@@ -5374,13 +5384,13 @@ for _, kb in ipairs(keybindSpecs) do
 end
 
 TabConfig:AddButton({
-    Title = "⌨️ Restaurar Keybinds PC por Defecto",
+    Title = "⌨️ Restaurar Atajos PC por Defecto",
     Callback = function(btn)
         Config.Keybinds = deepCopy(buildDefaultProfile(false).Keybinds)
         saveStore()
         for _, refreshFn in ipairs(Controls.keybindRefreshers) do refreshFn() end
         local orig = btn.Text
-        btn.Text = "✅ Keybinds PC restaurados"
+        btn.Text = "✅ Atajos PC restaurados"
         task.delay(1.2, function()
             if btn and btn.Parent then btn.Text = orig end
         end)
@@ -5685,25 +5695,33 @@ local function isKeyMatch(codeName, bindName)
     return bindName and bindName ~= "" and bindName ~= "None" and codeName == bindName
 end
 
+local function executeBindAction(bindToken)
+    if not bindToken or bindToken == "" or bindToken == "None" then return end
+    local kb = Config.Keybinds
+    if isKeyMatch(bindToken, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
+    if isKeyMatch(bindToken, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
+    if isKeyMatch(bindToken, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
+    if isKeyMatch(bindToken, kb.AntiSeats)  then Funcs.setFeatureState("AntiSeats",  not State.AntiSeats) end
+    if isKeyMatch(bindToken, kb.Fly)        then Funcs.setFeatureState("Fly",        not State.Fly) end
+    if isKeyMatch(bindToken, kb.FreeCam)    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
+    if isKeyMatch(bindToken, kb.Fullbright) then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
+    if isKeyMatch(bindToken, kb.NoFog)      then Funcs.setFeatureState("NoFog",      not State.NoFog) end
+    if isKeyMatch(bindToken, kb.XRay)       then Funcs.setFeatureState("FPXRay",     not State.FPXRay) end
+    if isKeyMatch(bindToken, kb.ESP)        then Funcs.setFeatureState("ESP",        not State.ESP) end
+    if isKeyMatch(bindToken, kb.InfJump)    then Funcs.setFeatureState("InfJump",    not State.InfJump) end
+    if isKeyMatch(bindToken, kb.Restore)    then Funcs.RestoreMap() end
+    if isKeyMatch(bindToken, kb.Teleport)   then TeleportAt(Services.UserInputService:GetMouseLocation(), true) end
+    if isKeyMatch(bindToken, kb.Delete)     then DeletePartAt(Services.UserInputService:GetMouseLocation(), true) end
+end
+
 HubMaid:GiveTask(Services.UserInputService.InputBegan:Connect(function(input, gp)
     if gp or Runtime.listeningFor or Runtime.hubUnloaded then return end
     if input.UserInputType == Enum.UserInputType.Keyboard then
-        local codeName = input.KeyCode.Name
-        local kb = Config.Keybinds
-        if isKeyMatch(codeName, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
-        if isKeyMatch(codeName, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
-        if isKeyMatch(codeName, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
-        if isKeyMatch(codeName, kb.AntiSeats)  then Funcs.setFeatureState("AntiSeats",  not State.AntiSeats) end
-        if isKeyMatch(codeName, kb.Fly)        then Funcs.setFeatureState("Fly",        not State.Fly) end
-        if isKeyMatch(codeName, kb.FreeCam)    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
-        if isKeyMatch(codeName, kb.Fullbright) then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
-        if isKeyMatch(codeName, kb.NoFog)      then Funcs.setFeatureState("NoFog",      not State.NoFog) end
-        if isKeyMatch(codeName, kb.XRay)       then Funcs.setFeatureState("FPXRay",     not State.FPXRay) end
-        if isKeyMatch(codeName, kb.ESP)        then Funcs.setFeatureState("ESP",        not State.ESP) end
-        if isKeyMatch(codeName, kb.InfJump)    then Funcs.setFeatureState("InfJump",    not State.InfJump) end
-        if isKeyMatch(codeName, kb.Restore)    then Funcs.RestoreMap() end
-        if isKeyMatch(codeName, kb.Teleport)   then TeleportAt(Services.UserInputService:GetMouseLocation(), true) end
-        if isKeyMatch(codeName, kb.Delete)     then DeletePartAt(Services.UserInputService:GetMouseLocation(), true) end
+        executeBindAction(input.KeyCode.Name)
+    elseif input.UserInputType == Enum.UserInputType.MouseButton4
+        or input.UserInputType == Enum.UserInputType.MouseButton5
+        or input.UserInputType == Enum.UserInputType.MouseButton3 then
+        executeBindAction(input.UserInputType.Name)
     end
 end))
 
@@ -5781,46 +5799,56 @@ HubMaid:GiveTask(Services.Players.PlayerRemoving:Connect(function(plr)
     if Modules.espCharConns[plr] then Stealth.Disconnect(Modules.espCharConns[plr]); Modules.espCharConns[plr] = nil end
     if Modules.muteCharConns[plr] then Stealth.Disconnect(Modules.muteCharConns[plr]); Modules.muteCharConns[plr] = nil end
     Funcs.removeESPEntry(plr)
-    if Modules.playerCards[plr] then
-        Modules.playerCards[plr].Row:Destroy()
-        Modules.playerCards[plr] = nil
-    end
+    local card = Modules.playerCards[plr]
+    if card and card.Row then card.Row:Destroy() end
+    Modules.playerCards[plr] = nil
     Funcs.rebuildXRayFilter()
 end))
 
-HubMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(function(char)
-    task.wait(0.3)
-    Modules.customAnimTrack = nil
-    Modules.customAnimInstance = nil
-    Funcs.cacheCharacterParts(char)
-    Funcs.bindCharacterDeathTracker(char)
+HubMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(function(newChar)
+    cleanupFlyPhysics()
+    cleanupSitAnimation()
+    setLocalAttachCollision(false)
+    if Runtime.attachedPlayer then
+        Funcs.detachPlayer(false)
+    end
+    Funcs.cacheCharacterParts(newChar)
+    Funcs.bindCharacterDeathTracker(newChar)
     Funcs.rebuildXRayFilter()
+    local hum = newChar:WaitForChild("Humanoid", 5)
+    if not Runtime.spectatingPlayer and hum and Services.Workspace.CurrentCamera then
+        Services.Workspace.CurrentCamera.CameraSubject = hum
+    end
+    task.wait(0.2)
     if State.Noclip then Funcs.toggleNoclip(true) end
-    if State.Fly then Funcs.toggleFly(true) end
     if State.AntiVoid then Funcs.toggleAntiVoid(true) end
     if State.AntiSeats then Funcs.toggleAntiSeats(true) end
-    if State.Invisicam then Funcs.toggleInvisicam(true) end
-    if State.ThirdPerson then Funcs.toggleThirdPerson(true) end
-    if State.ESP then Funcs.refreshESPBillboards() end
+    if State.Fly then Funcs.toggleFly(true) end
+    if State.FreeCam then Funcs.toggleFreeCam(true) end
+    if State.InstantInteract then Funcs.toggleInstantInteract(true) end
     if State.HitboxExpander then Funcs.refreshAllHitboxes() end
+    if State.ESP then Funcs.refreshESPBillboards() end
 end))
 
+HubMaid:GiveTask(Services.Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    local newCam = Services.Workspace.CurrentCamera
+    if newCam then
+        Camera = newCam
+        Funcs.rebuildXRayFilter()
+    end
+end))
+
+-- ==========================================
+-- 🚀 ARRANQUE FINAL SEGURO
+-- ==========================================
 UI.selectTab("Mov.")
 Funcs.updatePlayersSubTabVisuals()
-Funcs.updateSpectateVisuals()
 Funcs.updateMuteVisuals()
 Funcs.updateAttachVisuals()
-Controls.applyAllPositionsFromConfig()
-saveStore()
-
-if Config.FPSBooster then
-    Funcs.toggleFPSBooster(true)
-end
-if Config.AdminDetector then
-    Funcs.scanAllAdmins()
-end
+if Config.FPSBooster then Funcs.toggleFPSBooster(true) end
+if Config.AdminDetector then Funcs.scanAllAdmins() end
 
 Runtime.isReady = true
-UI.MiniBtn.Text = "xcs"
-UI.MiniBtn.TextColor3 = THEME.Accent
-UI.miniStroke.Color = THEME.Accent
+mini.Text = "xcs"
+mini.TextColor3 = THEME.Accent
+miniSt.Color = THEME.Accent
