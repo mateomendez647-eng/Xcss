@@ -4,3 +4,4 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/mateomendez647-eng/Xc
 loadstring(game:HttpGet("https://raw.githubusercontent.com/mateomendez647-eng/Xcss/refs/heads/main/Sceen%20protecci%C3%B3n%20de%20botones.lua"))()"
 loadstring(game:HttpGet("https://raw.githubusercontent.com/mateomendez647-eng/Xcss/refs/heads/main/Rendimiento%2C%20Server%20Hop%20y%20Detector%20de%20Admins.lua"))()"
 loadstring(game:HttpGet("https://raw.githubusercontent.com/mateomendez647-eng/Xcss/refs/heads/main/Funciones.lua"))()"
+loadstring(game:HttpGet("https://raw.githubusercontent.com/mateomendez647-eng/Xcss/refs/heads/main/Botones%20Flotantes%2C%20Raycasts%2C%20Keybinds%2C%20Eventos%20y%20Arranque.lua"))()"
