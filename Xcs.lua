@@ -1,6 +1,6 @@
 -- ==========================================
 -- HUB: xcs (Neon Glass v3.8.0 - Full Modular & Delta Safe)
--- Blindaje Total + ESP Contornos (Ítems sin texto, Bandos Verde/Rojo y NPCs dinámicos al avanzar) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
+-- Blindaje Total + ESP Contornos (Ítems sin texto, Bandos Verde/Rojo y NPCs dinámicos al avanzar) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -1814,8 +1814,11 @@ function Funcs.attachToPlayer(targetPlayer)
 
     Runtime.attachedPlayer = targetPlayer
     Stealth.Disconnect(Modules.attachSteppedConn)
+    Modules.attachSteppedConn = nil
     Stealth.Disconnect(Modules.attachHeartbeatConn)
+    Modules.attachHeartbeatConn = nil
     Stealth.Disconnect(Modules.attachRenderConn)
+    Modules.attachRenderConn = nil
     cleanupAttachGravity()
     cleanupSitAnimation()
 
@@ -2004,7 +2007,7 @@ function Funcs.toggleThirdPerson(state)
         pcall(function()
             LocalPlayer.CameraMode = Enum.CameraMode.Classic
             LocalPlayer.DevComputerCameraMode = Enum.CameraMode.Classic
-            LocalPlayer.DevTouchCameraMode = Enum.DevTouchCameraMode.Classic
+            LocalPlayer.DevTouchCameraMode = Enum.CameraMode.Classic
         end)
         Stealth.Disconnect(Modules.thirdPersonConn)
         Modules.thirdPersonConn = Services.RunService.RenderStepped:Connect(function()
@@ -5467,15 +5470,48 @@ local function TeleportAt(screenPos, isViewportSpace)
     Funcs.SafeTeleport(CFrame.new(targetPos) * hrp.CFrame.Rotation)
 end
 
-HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
+local lastAirJumpTick = 0
+
+local function triggerInfiniteJump()
     if Runtime.attachedPlayer then
         Funcs.detachPlayer(true)
         return
     end
-    if State.InfJump then
-        local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    if not State.InfJump then return end
+
+    local now = os.clock()
+    if (now - lastAirJumpTick) < 0.14 then return end
+
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hum or not hrp or hum.Health <= 0 then return end
+
+    if hum.Sit then
+        hum.Sit = false
     end
+
+    local jumpPower = hum.UseJumpPower
+        and (hum.JumpPower > 0 and hum.JumpPower or 50)
+        or math.sqrt(2 * Services.Workspace.Gravity * (hum.JumpHeight > 0 and hum.JumpHeight or 7.2))
+
+    if hum.FloorMaterial == Enum.Material.Air then
+        lastAirJumpTick = now
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        hrp.AssemblyLinearVelocity = Vector3.new(
+            hrp.AssemblyLinearVelocity.X,
+            math.max(jumpPower, 48),
+            hrp.AssemblyLinearVelocity.Z
+        )
+    else
+        lastAirJumpTick = now
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+end
+
+HubMaid:GiveTask(Services.UserInputService.JumpRequest:Connect(function()
+    if Runtime.hubUnloaded then return end
+    triggerInfiniteJump()
 end))
 
 local function isKeyMatch(codeName, bindName)
