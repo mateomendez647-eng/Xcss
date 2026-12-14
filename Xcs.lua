@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.8.0 - Full Modular & Delta Safe)
--- Blindaje Total + ESP Contornos (Ítems sin texto, Bandos Verde/Rojo y NPCs dinámicos al avanzar) + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android
+-- HUB: xcs (Neon Glass v3.9.0 - Full Modular & Delta Safe)
+-- Blindaje Total + ESP Contornos + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android + Perfiles por Juego
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -35,6 +35,7 @@ math.randomseed(math.floor((os.clock() * 10000) % 2147483647))
 local LocalPlayer = Services.Players.LocalPlayer or Services.Players.PlayerAdded:Wait()
 local Camera = Services.Workspace.CurrentCamera or Services.Workspace:FindFirstChildOfClass("Camera")
 local isTouchDevice = Services.UserInputService.TouchEnabled and not Services.UserInputService.KeyboardEnabled
+local CURRENT_PLACE_KEY = "Game_" .. tostring(game.PlaceId)
 
 -- ==========================================
 -- 🛡️ MÓDULO DE SIGILO Y ANTI-DETECCIÓN GLOBAL
@@ -207,11 +208,12 @@ local THEME_ORDER = {"Neon Cyan", "Crimson", "Emerald", "Amethyst", "Minimal Dar
 local TWEEN_FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 -- ==========================================
--- 💾 SISTEMA UNIFICADO DE CONFIGURACIÓN (JSON)
+-- 💾 SISTEMA UNIFICADO DE CONFIGURACIÓN POR JUEGO (JSON)
 -- ==========================================
 local CONFIG_FILE = "xcs_config.json"
 
-local function buildDefaultProfile()
+local function buildDefaultProfile(forTouch)
+    local showQuickByDefault = (forTouch == true) or isTouchDevice
     return {
         Theme = "Neon Cyan",
         GlassTransparency = 0.12,
@@ -250,14 +252,26 @@ local function buildDefaultProfile()
             Restore    = "R",
             ESP        = "H",
             InfJump    = "J",
-            AntiVoid   = "None",
-            AntiSeats  = "None",
+            AntiVoid   = "U",
+            AntiSeats  = "Y",
         },
         QuickVisible = {
-            TPS = true, Invisicam = true, FPXRay = true, ESP = true,
-            DeleteMode = true, Noclip = true, InfJump = true, Fly = true,
-            FreeCam = true, Fullbright = true, NoFog = true, ThirdPerson = true,
-            InstantInteract = true, AntiVoid = true, AntiSeats = false, Restore = true
+            TPS             = showQuickByDefault,
+            Invisicam       = showQuickByDefault,
+            FPXRay          = showQuickByDefault,
+            ESP             = showQuickByDefault,
+            DeleteMode      = showQuickByDefault,
+            Noclip          = showQuickByDefault,
+            InfJump         = showQuickByDefault,
+            Fly             = showQuickByDefault,
+            FreeCam         = showQuickByDefault,
+            Fullbright      = showQuickByDefault,
+            NoFog           = showQuickByDefault,
+            ThirdPerson     = showQuickByDefault,
+            InstantInteract = showQuickByDefault,
+            AntiVoid        = showQuickByDefault,
+            AntiSeats       = false,
+            Restore         = showQuickByDefault,
         },
         Positions = {
             MainFrame             = {x = 20,  y = 90},
@@ -301,11 +315,20 @@ local function mergeMissing(target, defaults)
 end
 
 local Store = {
-    ActiveProfile = "Default",
-    Profiles = { Default = buildDefaultProfile() }
+    ActiveProfile = CURRENT_PLACE_KEY,
+    GameBindings = {},
+    Profiles = {
+        Default = buildDefaultProfile(false),
+        PC      = buildDefaultProfile(false),
+        Movil   = buildDefaultProfile(true),
+        [CURRENT_PLACE_KEY] = buildDefaultProfile(isTouchDevice),
+    }
 }
 
 local function saveStore()
+    if Store.ActiveProfile then
+        Store.GameBindings[tostring(game.PlaceId)] = Store.ActiveProfile
+    end
     pcall(function()
         if writefile then
             writefile(CONFIG_FILE, Services.HttpService:JSONEncode(Store))
@@ -323,13 +346,28 @@ local function loadStore()
         end
     end)
     if type(Store.Profiles) ~= "table" then Store.Profiles = {} end
-    if not Store.ActiveProfile or not Store.Profiles[Store.ActiveProfile] then
-        Store.ActiveProfile = "Default"
+    if type(Store.GameBindings) ~= "table" then Store.GameBindings = {} end
+
+    if not Store.Profiles.Default then Store.Profiles.Default = buildDefaultProfile(false) end
+    if not Store.Profiles.PC then Store.Profiles.PC = buildDefaultProfile(false) end
+    if not Store.Profiles.Movil then Store.Profiles.Movil = buildDefaultProfile(true) end
+    if not Store.Profiles[CURRENT_PLACE_KEY] then
+        local baseSource = Store.Profiles[Store.ActiveProfile] or Store.Profiles.Default
+        Store.Profiles[CURRENT_PLACE_KEY] = deepCopy(baseSource)
     end
-    if not Store.Profiles.Default then
-        Store.Profiles.Default = buildDefaultProfile()
+
+    local boundProfile = Store.GameBindings[tostring(game.PlaceId)]
+    if boundProfile and Store.Profiles[boundProfile] then
+        Store.ActiveProfile = boundProfile
+    elseif not Store.ActiveProfile or not Store.Profiles[Store.ActiveProfile] then
+        Store.ActiveProfile = CURRENT_PLACE_KEY
     end
-    mergeMissing(Store.Profiles[Store.ActiveProfile], buildDefaultProfile())
+
+    for _, profData in pairs(Store.Profiles) do
+        if type(profData) == "table" then
+            mergeMissing(profData, buildDefaultProfile(isTouchDevice))
+        end
+    end
 end
 
 loadStore()
@@ -385,6 +423,7 @@ local Runtime = {
 
 local QuickButtons = {}
 local QuickButtonStrokes = {}
+local QuickVisibilityToggles = {}
 local ToggleUpdaters = {}
 local ThemeCallbacks = {}
 
@@ -528,6 +567,7 @@ local function unloadHub()
     table.clear(Modules.detectedAdmins)
     table.clear(QuickButtons)
     table.clear(QuickButtonStrokes)
+    table.clear(QuickVisibilityToggles)
     table.clear(ToggleUpdaters)
     table.clear(ThemeCallbacks)
 end
@@ -3157,7 +3197,7 @@ scaler.Scale = Config.UiScale
 
 local header = Stealth.New("TextButton", mainFrame)
 header.Size = UDim2.new(1, 0, 0, 32)
-header.Text = "   ◈ xcs Hub  v3.8.0"
+header.Text = "   ◈ xcs Hub  v3.9.0"
 header.Font = Enum.Font.GothamBold
 header.TextSize = 11
 header.TextXAlignment = Enum.TextXAlignment.Left
@@ -4973,8 +5013,194 @@ task.spawn(function()
 end)
 
 -- ==========================================
--- ⚙️ PESTAÑA 4 (AJUSTES, ADMIN DETECTOR, PERFILES Y KEYBINDS)
+-- ⚙️ PESTAÑA 4 (AJUSTES, PERFILES POR JUEGO, ADMIN DETECTOR Y KEYBINDS)
 -- ==========================================
+TabConfig:AddSection("Perfiles por Juego y Dispositivo")
+
+local function formatProfileLabel(profKey)
+    if profKey == CURRENT_PLACE_KEY then
+        return "Juego (" .. tostring(game.PlaceId) .. ")"
+    end
+    return profKey
+end
+
+local function refreshAllQuickButtonVisibility()
+    for qName, qBtn in pairs(QuickButtons) do
+        local isVisible = (Config.QuickVisible[qName] ~= false)
+        if qName == "TPS" and not isTouchDevice then
+            qBtn.Visible = false
+        else
+            qBtn.Visible = Runtime.quickButtonsMaster and isVisible
+        end
+        if QuickVisibilityToggles[qName] then
+            QuickVisibilityToggles[qName].Set(isVisible, true)
+        end
+    end
+end
+
+function Controls.applyAllPositionsFromConfig()
+    UI.MainFrame.Position = getSavedUDim2("MainFrame")
+    UI.MiniBtn.Position = getSavedUDim2("MiniBtn")
+    for qName, qBtn in pairs(QuickButtons) do
+        qBtn.Position = getSavedUDim2("Quick_" .. qName)
+    end
+    refreshAllQuickButtonVisibility()
+end
+
+local function getOrderedProfileKeys()
+    local keys = { CURRENT_PLACE_KEY, "PC", "Movil", "Default" }
+    local seen = {}
+    for _, k in ipairs(keys) do seen[k] = true end
+    for k in pairs(Store.Profiles) do
+        if not seen[k] then
+            seen[k] = true
+            table.insert(keys, k)
+        end
+    end
+    return keys
+end
+
+local function applyProfileData(profileName)
+    if not Store.Profiles[profileName] then
+        Store.Profiles[profileName] = buildDefaultProfile(isTouchDevice)
+    end
+    mergeMissing(Store.Profiles[profileName], buildDefaultProfile(isTouchDevice))
+    Store.ActiveProfile = profileName
+    Config = Store.Profiles[profileName]
+    Store.GameBindings[tostring(game.PlaceId)] = profileName
+    saveStore()
+
+    local themeToApply = PRESET_THEMES[Config.Theme] and Config.Theme or "Neon Cyan"
+    Config.Theme = themeToApply
+    THEME = PRESET_THEMES[themeToApply]
+    for _, fn in ipairs(ThemeCallbacks) do pcall(fn, THEME) end
+    for k, v in pairs(State) do Funcs.syncQuickBtnVisual(k, v) end
+    if Funcs.updateSpectateVisuals then Funcs.updateSpectateVisuals() end
+    if Funcs.updateMuteVisuals then Funcs.updateMuteVisuals() end
+    if Funcs.updateAttachVisuals then Funcs.updateAttachVisuals() end
+    if State.HitboxExpander then Funcs.refreshAllHitboxes() end
+
+    if Controls.themeBtn then
+        Controls.themeBtn.Text = "🎨 Tema: " .. Config.Theme .. " (Click para cambiar)"
+    end
+    if Controls.profileCycleBtn then
+        Controls.profileCycleBtn.Text = "📁 Perfil: " .. formatProfileLabel(Store.ActiveProfile) .. " (Cambiar)"
+    end
+    if Controls.profileNameBox then
+        Controls.profileNameBox.Text = ""
+    end
+
+    UI.UiScaler.Scale = Config.UiScale
+    Controls.scaleSlider.Set(Config.UiScale)
+    Controls.glassSlider.Set(Config.GlassTransparency)
+    Controls.flySlider.Set(Config.FlySpeed)
+    Controls.freeCamSlider.Set(Config.FreeCamSpeed)
+    Controls.hitboxSizeSlider.Set(Config.HitboxSize or 8)
+    Controls.hitboxTransSlider.Set(Config.HitboxTransparency or 0.70)
+    Controls.antiAfkToggle.Set(Config.AntiAFK ~= false, true)
+    Controls.adminDetectorToggle.Set(Config.AdminDetector ~= false, true)
+    Controls.adminAutoHopToggle.Set(Config.AdminAutoHop == true, true)
+    Controls.fpsBoosterToggle.Set(Config.FPSBooster == true, false)
+    Controls.lockButtonsToggle.Set(Config.LockButtons == true, true)
+    Controls.espWallhackModeToggle.Set((Config.ESPMode or "Wallhack") == "Wallhack", true)
+    Controls.espVisibleModeToggle.Set(Config.ESPMode == "Visible", true)
+    Controls.espEnemiesToggle.Set(Config.ESPEnemies ~= false, true)
+    Controls.espTeammatesToggle.Set(Config.ESPTeammates ~= false, true)
+    Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
+    Controls.espNpcsToggle.Set(Config.ESPNPCs == true, true)
+    Controls.espInteractivesToggle.Set(Config.ESPInteractives == true, true)
+    Controls.espInteractiveRangeSlider.Set(Config.ESPInteractiveRange or 200)
+    Controls.espBodyMarkerToggle.Set(Config.ESPBodyMarker == true, true)
+    Controls.espInfoToggle.Set(Config.ESPInfo == true, true)
+    Controls.espNameToggle.Set(Config.ESPName == true, true)
+    Controls.espHealthToggle.Set(Config.ESPHealth == true, true)
+    Controls.espDistToggle.Set(Config.ESPDistance == true, true)
+
+    Funcs.refreshESPAll()
+    Funcs.refreshAllHitboxes()
+    Controls.applyAllPositionsFromConfig()
+    for _, refreshFn in ipairs(Controls.keybindRefreshers) do refreshFn() end
+end
+
+Controls.profileCycleBtn = TabConfig:AddButton({
+    Title = "📁 Perfil: " .. formatProfileLabel(Store.ActiveProfile) .. " (Cambiar)",
+    Callback = function(btn)
+        local keys = getOrderedProfileKeys()
+        local idx = table.find(keys, Store.ActiveProfile) or 1
+        local nextProf = keys[(idx % #keys) + 1]
+        applyProfileData(nextProf)
+        btn.Text = "📁 Perfil: " .. formatProfileLabel(nextProf) .. " (Cambiar)"
+    end
+})
+
+local profileSaveRow = Stealth.New("Frame", TabConfig.Page)
+profileSaveRow.Size = UDim2.new(1, 0, 0, 26)
+profileSaveRow.BackgroundTransparency = 1
+
+local profileNameBox = Stealth.New("TextBox", profileSaveRow)
+profileNameBox.Size = UDim2.new(1, -78, 1, 0)
+profileNameBox.BackgroundTransparency = 0.15
+profileNameBox.Text = ""
+profileNameBox.PlaceholderText = "Nombre perfil (ej. PvP)..."
+profileNameBox.Font = Enum.Font.Gotham
+profileNameBox.TextSize = 8
+profileNameBox.ClearTextOnFocus = false
+Stealth.New("UICorner", profileNameBox).CornerRadius = UDim.new(0, 6)
+local profileBoxStroke = UI.applyNeonStroke(profileNameBox, THEME.Accent, 0.65, 1)
+Controls.profileNameBox = profileNameBox
+
+local profileSaveBtn = Stealth.New("TextButton", profileSaveRow)
+profileSaveBtn.Size = UDim2.new(0, 74, 1, 0)
+profileSaveBtn.Position = UDim2.new(1, -74, 0, 0)
+profileSaveBtn.Text = "💾 Guardar"
+profileSaveBtn.Font = Enum.Font.GothamBold
+profileSaveBtn.TextSize = 8
+Stealth.New("UICorner", profileSaveBtn).CornerRadius = UDim.new(0, 6)
+local profileSaveStroke = UI.applyNeonStroke(profileSaveBtn, THEME.AccentGreen, 0.35, 1)
+
+profileSaveBtn.MouseButton1Click:Connect(function()
+    local rawName = string.match(profileNameBox.Text or "", "^%s*(.-)%s*$")
+    local targetKey = (rawName ~= "") and rawName or Store.ActiveProfile
+    Store.Profiles[targetKey] = deepCopy(Config)
+    Store.ActiveProfile = targetKey
+    Config = Store.Profiles[targetKey]
+    Store.GameBindings[tostring(game.PlaceId)] = targetKey
+    saveStore()
+    profileNameBox.Text = ""
+    if Controls.profileCycleBtn then
+        Controls.profileCycleBtn.Text = "📁 Perfil: " .. formatProfileLabel(targetKey) .. " (Cambiar)"
+    end
+    local orig = profileSaveBtn.Text
+    profileSaveBtn.Text = "✅ Guardado"
+    task.delay(1.1, function()
+        if profileSaveBtn and profileSaveBtn.Parent then profileSaveBtn.Text = orig end
+    end)
+end)
+
+TabConfig:AddButton({
+    Title = "🎮 Usar Perfil Dedicado para Este Juego",
+    Callback = function(btn)
+        if not Store.Profiles[CURRENT_PLACE_KEY] then
+            Store.Profiles[CURRENT_PLACE_KEY] = deepCopy(Config)
+        end
+        applyProfileData(CURRENT_PLACE_KEY)
+        local orig = btn.Text
+        btn.Text = "✅ Vinculado al Juego " .. tostring(game.PlaceId)
+        task.delay(1.3, function()
+            if btn and btn.Parent then btn.Text = orig end
+        end)
+    end
+})
+
+TabConfig:AddButton({
+    Title = "🔄 Resetear Posiciones del Perfil",
+    Callback = function()
+        Config.Positions = buildDefaultProfile(isTouchDevice).Positions
+        saveStore()
+        Controls.applyAllPositionsFromConfig()
+    end
+})
+
 TabConfig:AddSection("Sesión y Seguridad")
 
 Controls.antiAfkToggle = TabConfig:AddToggle({
@@ -5065,85 +5291,17 @@ Controls.glassSlider = TabConfig:AddSlider({
     OnRelease = function() saveStore() end
 })
 
-TabConfig:AddSection("Perfiles JSON")
+registerThemeCallback(function(t)
+    profileNameBox.BackgroundColor3 = t.BgCard
+    profileNameBox.PlaceholderColor3 = t.TextMuted
+    profileNameBox.TextColor3 = t.TextMain
+    profileBoxStroke.Color = t.Accent
+    profileSaveBtn.BackgroundColor3 = t.BgCardOn
+    profileSaveBtn.TextColor3 = t.AccentGreen
+    profileSaveStroke.Color = t.AccentGreen
+end)
 
-local PROFILE_NAMES = {"Default", "PC", "Movil"}
-
-function Controls.applyAllPositionsFromConfig()
-    UI.MainFrame.Position = getSavedUDim2("MainFrame")
-    UI.MiniBtn.Position = getSavedUDim2("MiniBtn")
-    for qName, qBtn in pairs(QuickButtons) do
-        qBtn.Position = getSavedUDim2("Quick_" .. qName)
-        if qName == "TPS" and not isTouchDevice then
-            qBtn.Visible = false
-        else
-            qBtn.Visible = Runtime.quickButtonsMaster and (Config.QuickVisible[qName] ~= false)
-        end
-    end
-end
-
-local function switchProfile(profileName)
-    Store.ActiveProfile = profileName
-    if not Store.Profiles[profileName] then
-        Store.Profiles[profileName] = buildDefaultProfile()
-    end
-    mergeMissing(Store.Profiles[profileName], buildDefaultProfile())
-    Config = Store.Profiles[profileName]
-    saveStore()
-
-    applyThemeByName(Config.Theme)
-    Controls.themeBtn.Text = "🎨 Tema: " .. Config.Theme .. " (Click para cambiar)"
-    UI.UiScaler.Scale = Config.UiScale
-    Controls.scaleSlider.Set(Config.UiScale)
-    Controls.glassSlider.Set(Config.GlassTransparency)
-    Controls.flySlider.Set(Config.FlySpeed)
-    Controls.freeCamSlider.Set(Config.FreeCamSpeed)
-    Controls.hitboxSizeSlider.Set(Config.HitboxSize or 8)
-    Controls.hitboxTransSlider.Set(Config.HitboxTransparency or 0.70)
-    Controls.antiAfkToggle.Set(Config.AntiAFK ~= false, true)
-    Controls.adminDetectorToggle.Set(Config.AdminDetector ~= false, true)
-    Controls.adminAutoHopToggle.Set(Config.AdminAutoHop == true, true)
-    Controls.fpsBoosterToggle.Set(Config.FPSBooster == true, false)
-    Controls.lockButtonsToggle.Set(Config.LockButtons == true, true)
-    Controls.espWallhackModeToggle.Set((Config.ESPMode or "Wallhack") == "Wallhack", true)
-    Controls.espVisibleModeToggle.Set(Config.ESPMode == "Visible", true)
-    Controls.espEnemiesToggle.Set(Config.ESPEnemies ~= false, true)
-    Controls.espTeammatesToggle.Set(Config.ESPTeammates ~= false, true)
-    Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
-    Controls.espNpcsToggle.Set(Config.ESPNPCs == true, true)
-    Controls.espInteractivesToggle.Set(Config.ESPInteractives == true, true)
-    Controls.espInteractiveRangeSlider.Set(Config.ESPInteractiveRange or 200)
-    Controls.espBodyMarkerToggle.Set(Config.ESPBodyMarker == true, true)
-    Controls.espInfoToggle.Set(Config.ESPInfo == true, true)
-    Controls.espNameToggle.Set(Config.ESPName == true, true)
-    Controls.espHealthToggle.Set(Config.ESPHealth == true, true)
-    Controls.espDistToggle.Set(Config.ESPDistance == true, true)
-    Funcs.refreshESPAll()
-    Funcs.refreshAllHitboxes()
-    Controls.applyAllPositionsFromConfig()
-    for _, refreshFn in ipairs(Controls.keybindRefreshers) do refreshFn() end
-end
-
-TabConfig:AddButton({
-    Title = "📁 Perfil Activo: " .. Store.ActiveProfile .. " (Cambiar)",
-    Callback = function(btn)
-        local idx = table.find(PROFILE_NAMES, Store.ActiveProfile) or 1
-        local nextProf = PROFILE_NAMES[(idx % #PROFILE_NAMES) + 1]
-        switchProfile(nextProf)
-        btn.Text = "📁 Perfil Activo: " .. nextProf .. " (Cambiar)"
-    end
-})
-
-TabConfig:AddButton({
-    Title = "🔄 Resetear Posiciones del Perfil",
-    Callback = function()
-        Config.Positions = buildDefaultProfile().Positions
-        saveStore()
-        Controls.applyAllPositionsFromConfig()
-    end
-})
-
-TabConfig:AddSection("Botones Flotantes Rápidos")
+TabConfig:AddSection("Botones Flotantes Rápidos (Posición y Visibilidad)")
 
 Controls.lockButtonsToggle = TabConfig:AddToggle({
     Icon = "🔒",
@@ -5176,7 +5334,7 @@ local quickSpecs = {
 
 for _, item in ipairs(quickSpecs) do
     if not item.TouchOnly or isTouchDevice then
-        TabConfig:AddToggle({
+        local qTog = TabConfig:AddToggle({
             Icon = "🔘", Title = item.Label, Default = Config.QuickVisible[item.Key] ~= false,
             Callback = function(val)
                 Config.QuickVisible[item.Key] = val
@@ -5186,6 +5344,7 @@ for _, item in ipairs(quickSpecs) do
                 end
             end
         })
+        QuickVisibilityToggles[item.Key] = qTog
     end
 end
 
@@ -5213,6 +5372,20 @@ for _, kb in ipairs(keybindSpecs) do
         table.insert(Controls.keybindRefreshers, created.Refresh)
     end
 end
+
+TabConfig:AddButton({
+    Title = "⌨️ Restaurar Keybinds PC por Defecto",
+    Callback = function(btn)
+        Config.Keybinds = deepCopy(buildDefaultProfile(false).Keybinds)
+        saveStore()
+        for _, refreshFn in ipairs(Controls.keybindRefreshers) do refreshFn() end
+        local orig = btn.Text
+        btn.Text = "✅ Keybinds PC restaurados"
+        task.delay(1.2, function()
+            if btn and btn.Parent then btn.Text = orig end
+        end)
+    end
+})
 
 TabConfig:AddSection("Sistema")
 TabConfig:AddButton({
@@ -5366,13 +5539,7 @@ UI.MasterQuickBtn.MouseButton1Click:Connect(function()
     Runtime.quickButtonsMaster = not Runtime.quickButtonsMaster
     UI.MasterQuickBtn.BackgroundColor3 = Runtime.quickButtonsMaster and THEME.AccentGreen or THEME.SwitchOff
     UI.masterQuickStroke.Color = Runtime.quickButtonsMaster and THEME.AccentGreen or THEME.Accent
-    for name, btn in pairs(QuickButtons) do
-        if name == "TPS" and not isTouchDevice then
-            btn.Visible = false
-        else
-            btn.Visible = Runtime.quickButtonsMaster and (Config.QuickVisible[name] ~= false)
-        end
-    end
+    refreshAllQuickButtonVisibility()
 end)
 
 UI.MinimizeBtn.MouseButton1Click:Connect(function()
@@ -5628,26 +5795,31 @@ HubMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(function(char)
     Funcs.cacheCharacterParts(char)
     Funcs.bindCharacterDeathTracker(char)
     Funcs.rebuildXRayFilter()
-    if State.Noclip      then Funcs.toggleNoclip(true) end
-    if State.AntiVoid    then Funcs.toggleAntiVoid(true) end
-    if State.AntiSeats   then Funcs.toggleAntiSeats(true) end
-    if State.Invisicam   then Funcs.toggleInvisicam(true) end
-    if State.FPXRay      then Funcs.toggleFPXRay(true) end
-    if State.Fullbright  then Funcs.toggleFullbright(true) end
-    if State.NoFog       then Funcs.toggleNoFog(true) end
+    if State.Noclip then Funcs.toggleNoclip(true) end
+    if State.Fly then Funcs.toggleFly(true) end
+    if State.AntiVoid then Funcs.toggleAntiVoid(true) end
+    if State.AntiSeats then Funcs.toggleAntiSeats(true) end
+    if State.Invisicam then Funcs.toggleInvisicam(true) end
     if State.ThirdPerson then Funcs.toggleThirdPerson(true) end
-    if State.Fly         then Funcs.toggleFly(true) end
+    if State.ESP then Funcs.refreshESPBillboards() end
+    if State.HitboxExpander then Funcs.refreshAllHitboxes() end
 end))
+
+UI.selectTab("Mov.")
+Funcs.updatePlayersSubTabVisuals()
+Funcs.updateSpectateVisuals()
+Funcs.updateMuteVisuals()
+Funcs.updateAttachVisuals()
+Controls.applyAllPositionsFromConfig()
+saveStore()
 
 if Config.FPSBooster then
     Funcs.toggleFPSBooster(true)
 end
-
-if Config.AdminDetector ~= false then
+if Config.AdminDetector then
     Funcs.scanAllAdmins()
 end
 
-UI.selectTab("Mov.")
 Runtime.isReady = true
 UI.MiniBtn.Text = "xcs"
 UI.MiniBtn.TextColor3 = THEME.Accent
