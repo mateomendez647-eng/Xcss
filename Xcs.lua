@@ -1,6 +1,6 @@
 -- ==========================================
--- HUB: xcs (Neon Glass v3.8.0 - Ultra Stealth & Modular)
--- Blindaje Total + ESP Contornos/Equipos/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes
+-- HUB: xcs (Neon Glass v3.8.1 - Ultra Stealth & Modular)
+-- Blindaje Total + ESP Contornos/Equipos/Items + Hitbox + Waypoints + Anti-Void + Anti-Sillas + Admin Detector + Head Sit/Emotes + InfJump PC/Android
 -- ==========================================
 
 if not game:IsLoaded() then
@@ -2662,9 +2662,69 @@ do
         end
     end
 
+    -- ==========================================
+    -- ⚡ SALTO INFINITO (PC + ANDROID)
+    -- ==========================================
+    local lastInfJumpTime = 0
+    local infJumpStateConn = nil
+
+    local function triggerInfiniteJump()
+        if not State.InfJump or Runtime.hubUnloaded then return end
+        if Runtime.attachedPlayer then return end
+
+        local now = os.clock()
+        if (now - lastInfJumpTime) < 0.14 then return end
+        lastInfJumpTime = now
+
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hum or not hrp or hum.Health <= 0 then return end
+        if hum.PlatformStand or hum.Sit then return end
+
+        pcall(function()
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end)
+
+        local jumpVel
+        if hum.UseJumpPower then
+            jumpVel = math.max(50, hum.JumpPower or 50)
+        else
+            jumpVel = math.sqrt(2 * Services.Workspace.Gravity * math.max(1, hum.JumpHeight or 7.2))
+        end
+
+        local curVel = hrp.AssemblyLinearVelocity
+        hrp.AssemblyLinearVelocity = Vector3.new(curVel.X, math.max(jumpVel, 46), curVel.Z)
+    end
+
+    function Funcs.bindInfJumpCharacter(char)
+        Stealth.Disconnect(infJumpStateConn)
+        infJumpStateConn = nil
+        if not char then return end
+
+        local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+        if not hum then return end
+
+        infJumpStateConn = hum.StateChanged:Connect(function(oldState, newState)
+            if not State.InfJump or Runtime.hubUnloaded then return end
+            if Runtime.attachedPlayer then return end
+            if (oldState == Enum.HumanoidStateType.Freefall or oldState == Enum.HumanoidStateType.Falling)
+                and newState == Enum.HumanoidStateType.Jumping then
+                triggerInfiniteJump()
+            end
+        end)
+    end
+
+    if LocalPlayer.Character then
+        Funcs.bindInfJumpCharacter(LocalPlayer.Character)
+    end
+
     function Funcs.toggleInfJump(state)
         State.InfJump = state
         Funcs.syncQuickBtnVisual("InfJump", state)
+        if state and LocalPlayer.Character then
+            Funcs.bindInfJumpCharacter(LocalPlayer.Character)
+        end
     end
 
     function Funcs.toggleDeleteMode(state)
@@ -3036,7 +3096,7 @@ do
 
     local header = Stealth.New("TextButton", mainFrame)
     header.Size = UDim2.new(1, 0, 0, 32)
-    header.Text = "   ◈ xcs Hub  v3.8.0"
+    header.Text = "   ◈ xcs Hub  v3.8.1"
     header.Font = Enum.Font.GothamBold
     header.TextSize = 11
     header.TextXAlignment = Enum.TextXAlignment.Left
@@ -5435,8 +5495,7 @@ do
             return
         end
         if State.InfJump then
-            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+            triggerInfiniteJump()
         end
     end))
 
@@ -5449,6 +5508,9 @@ do
         if input.UserInputType == Enum.UserInputType.Keyboard then
             local codeName = input.KeyCode.Name
             local kb = Config.Keybinds
+            if State.InfJump and input.KeyCode == Enum.KeyCode.Space then
+                triggerInfiniteJump()
+            end
             if isKeyMatch(codeName, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
             if isKeyMatch(codeName, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
             if isKeyMatch(codeName, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
@@ -5553,6 +5615,7 @@ do
         Modules.customAnimInstance = nil
         Funcs.cacheCharacterParts(char)
         Funcs.bindCharacterDeathTracker(char)
+        Funcs.bindInfJumpCharacter(char)
         Funcs.rebuildXRayFilter()
         if State.Noclip      then Funcs.toggleNoclip(true) end
         if State.AntiVoid    then Funcs.toggleAntiVoid(true) end
