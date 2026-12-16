@@ -3591,14 +3591,8 @@ do
                 refreshKeyVisual()
             end)
 
-            local function formatInputBind(input)
-                if input.UserInputType == Enum.UserInputType.Keyboard then
-                    local kc = input.KeyCode
-                    if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Delete or kc == Enum.KeyCode.Escape then
-                        return "None"
-                    end
-                    return kc.Name
-                elseif input.UserInputType == Enum.UserInputType.MouseButton3
+            local function formatMouseBind(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton3
                     or input.UserInputType == Enum.UserInputType.MouseButton4
                     or input.UserInputType == Enum.UserInputType.MouseButton5 then
                     return input.UserInputType.Name
@@ -3615,7 +3609,7 @@ do
 
                 activeConn = Services.UserInputService.InputBegan:Connect(function(input, gp)
                     if gp then return end
-                    local bindName = formatInputBind(input)
+                    local bindName = formatMouseBind(input)
                     if bindName then
                         Config.Keybinds[opts.KeyName] = bindName
                         saveStore()
@@ -5182,22 +5176,22 @@ do
         end
     end
 
-    TabConfig:AddSection("Atajos de Teclado y Mouse (PC) — ✕ para quitar")
+    TabConfig:AddSection("Atajos Laterales del Mouse — ✕ para quitar")
     local keybindSpecs = {
-        {Title = "Tecla TP (PC)",      KeyName = "Teleport", DesktopOnly = true},
-        {Title = "Tecla Invisicam",    KeyName = "Invisicam"},
-        {Title = "Tecla Noclip",       KeyName = "Noclip"},
-        {Title = "Tecla Anti-Void",    KeyName = "AntiVoid"},
-        {Title = "Tecla Anti-Sillas",  KeyName = "AntiSeats"},
-        {Title = "Tecla Fly",          KeyName = "Fly"},
-        {Title = "Tecla Free Cam",     KeyName = "FreeCam"},
-        {Title = "Tecla Fullbright",   KeyName = "Fullbright"},
-        {Title = "Tecla Anti-Niebla",  KeyName = "NoFog"},
-        {Title = "Tecla X-Ray",        KeyName = "XRay"},
-        {Title = "Tecla ESP",          KeyName = "ESP"},
-        {Title = "Tecla Inf Jump",     KeyName = "InfJump"},
-        {Title = "Tecla Borrador",     KeyName = "Delete"},
-        {Title = "Tecla Restaurar",    KeyName = "Restore"},
+        {Title = "Botón TP",          KeyName = "Teleport", DesktopOnly = true},
+        {Title = "Botón Invisicam",   KeyName = "Invisicam"},
+        {Title = "Botón Noclip",      KeyName = "Noclip"},
+        {Title = "Botón Anti-Void",   KeyName = "AntiVoid"},
+        {Title = "Botón Anti-Sillas", KeyName = "AntiSeats"},
+        {Title = "Botón Fly",         KeyName = "Fly"},
+        {Title = "Botón Free Cam",    KeyName = "FreeCam"},
+        {Title = "Botón Fullbright",  KeyName = "Fullbright"},
+        {Title = "Botón Anti-Niebla", KeyName = "NoFog"},
+        {Title = "Botón X-Ray",       KeyName = "XRay"},
+        {Title = "Botón ESP",         KeyName = "ESP"},
+        {Title = "Botón Inf Jump",    KeyName = "InfJump"},
+        {Title = "Botón Borrador",    KeyName = "Delete"},
+        {Title = "Botón Restaurar",   KeyName = "Restore"},
     }
 
     for _, kb in ipairs(keybindSpecs) do
@@ -5563,12 +5557,11 @@ do
     HubMaid:GiveTask(Services.UserInputService.InputBegan:Connect(function(input, gp)
         if gp or Runtime.listeningFor or Runtime.hubUnloaded then return end
 
-        if input.UserInputType == Enum.UserInputType.Keyboard then
-            if State.InfJump and input.KeyCode == Enum.KeyCode.Space then
-                triggerInfiniteJump()
-            end
-            executeBindByName(input.KeyCode.Name)
-        elseif input.UserInputType == Enum.UserInputType.MouseButton3
+        if State.InfJump and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.Space then
+            triggerInfiniteJump()
+        end
+
+        if input.UserInputType == Enum.UserInputType.MouseButton3
             or input.UserInputType == Enum.UserInputType.MouseButton4
             or input.UserInputType == Enum.UserInputType.MouseButton5 then
             executeBindByName(input.UserInputType.Name)
