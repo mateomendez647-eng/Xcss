@@ -3033,26 +3033,12 @@ do
             Modules.camPitch = math.asin(math.clamp(look.Y, -0.999, 0.999))
             Modules.camPos = cam.CFrame.Position
 
-            local rightMouseDown = false
+            if Services.UserInputService.KeyboardEnabled then
+                Services.UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+            end
 
             Stealth.Disconnect(Modules.freeCamInputBeganConn)
-            Modules.freeCamInputBeganConn = Services.UserInputService.InputBegan:Connect(function(input, gp)
-                if not State.FreeCam or gp then return end
-                if input.UserInputType == Enum.UserInputType.MouseButton2 then
-                    rightMouseDown = true
-                    Services.UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
-                end
-            end)
-
             Stealth.Disconnect(Modules.freeCamInputEndedConn)
-            Modules.freeCamInputEndedConn = Services.UserInputService.InputEnded:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton2 then
-                    rightMouseDown = false
-                    if State.FreeCam then
-                        Services.UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-                    end
-                end
-            end)
 
             Stealth.Disconnect(Modules.freeCamConn)
             Modules.freeCamConn = Services.RunService.RenderStepped:Connect(function(dt)
@@ -3064,16 +3050,12 @@ do
                 end
 
                 if Services.UserInputService.KeyboardEnabled then
-                    if rightMouseDown or Services.UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-                        if Services.UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCurrentPosition then
-                            Services.UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
-                        end
-                        local delta = Services.UserInputService:GetMouseDelta()
-                        Modules.camYaw -= delta.X * 0.004
-                        Modules.camPitch = math.clamp(Modules.camPitch - delta.Y * 0.004, math.rad(-89), math.rad(89))
-                    elseif Services.UserInputService.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition then
-                        Services.UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+                    if Services.UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+                        Services.UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
                     end
+                    local delta = Services.UserInputService:GetMouseDelta()
+                    Modules.camYaw -= delta.X * 0.004
+                    Modules.camPitch = math.clamp(Modules.camPitch - delta.Y * 0.004, math.rad(-89), math.rad(89))
                 end
 
                 local rot = CFrame.fromEulerAnglesYXZ(Modules.camPitch, Modules.camYaw, 0)
