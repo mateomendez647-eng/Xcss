@@ -3591,15 +3591,6 @@ do
                 refreshKeyVisual()
             end)
 
-            local function formatMouseBind(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton3
-                    or input.UserInputType == Enum.UserInputType.MouseButton4
-                    or input.UserInputType == Enum.UserInputType.MouseButton5 then
-                    return input.UserInputType.Name
-                end
-                return nil
-            end
-
             box.MouseButton1Click:Connect(function()
                 if Runtime.listeningFor then return end
                 Runtime.listeningFor = opts.KeyName
@@ -3609,9 +3600,13 @@ do
 
                 activeConn = Services.UserInputService.InputBegan:Connect(function(input, gp)
                     if gp then return end
-                    local bindName = formatMouseBind(input)
-                    if bindName then
-                        Config.Keybinds[opts.KeyName] = bindName
+                    if input.UserInputType == Enum.UserInputType.Keyboard then
+                        local kc = input.KeyCode
+                        if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Delete or kc == Enum.KeyCode.Escape then
+                            Config.Keybinds[opts.KeyName] = "None"
+                        else
+                            Config.Keybinds[opts.KeyName] = kc.Name
+                        end
                         saveStore()
                         Runtime.listeningFor = nil
                         if activeConn then activeConn:Disconnect(); activeConn = nil end
@@ -5176,22 +5171,22 @@ do
         end
     end
 
-    TabConfig:AddSection("Atajos Laterales del Mouse — ✕ para quitar")
+    TabConfig:AddSection("Atajos de Teclado (PC) — ✕ para quitar")
     local keybindSpecs = {
-        {Title = "Botón TP",          KeyName = "Teleport", DesktopOnly = true},
-        {Title = "Botón Invisicam",   KeyName = "Invisicam"},
-        {Title = "Botón Noclip",      KeyName = "Noclip"},
-        {Title = "Botón Anti-Void",   KeyName = "AntiVoid"},
-        {Title = "Botón Anti-Sillas", KeyName = "AntiSeats"},
-        {Title = "Botón Fly",         KeyName = "Fly"},
-        {Title = "Botón Free Cam",    KeyName = "FreeCam"},
-        {Title = "Botón Fullbright",  KeyName = "Fullbright"},
-        {Title = "Botón Anti-Niebla", KeyName = "NoFog"},
-        {Title = "Botón X-Ray",       KeyName = "XRay"},
-        {Title = "Botón ESP",         KeyName = "ESP"},
-        {Title = "Botón Inf Jump",    KeyName = "InfJump"},
-        {Title = "Botón Borrador",    KeyName = "Delete"},
-        {Title = "Botón Restaurar",   KeyName = "Restore"},
+        {Title = "Tecla TP (PC)",      KeyName = "Teleport", DesktopOnly = true},
+        {Title = "Tecla Invisicam",    KeyName = "Invisicam"},
+        {Title = "Tecla Noclip",       KeyName = "Noclip"},
+        {Title = "Tecla Anti-Void",    KeyName = "AntiVoid"},
+        {Title = "Tecla Anti-Sillas",  KeyName = "AntiSeats"},
+        {Title = "Tecla Fly",          KeyName = "Fly"},
+        {Title = "Tecla Free Cam",     KeyName = "FreeCam"},
+        {Title = "Tecla Fullbright",   KeyName = "Fullbright"},
+        {Title = "Tecla Anti-Niebla",  KeyName = "NoFog"},
+        {Title = "Tecla X-Ray",        KeyName = "XRay"},
+        {Title = "Tecla ESP",          KeyName = "ESP"},
+        {Title = "Tecla Inf Jump",     KeyName = "InfJump"},
+        {Title = "Tecla Borrador",     KeyName = "Delete"},
+        {Title = "Tecla Restaurar",    KeyName = "Restore"},
     }
 
     for _, kb in ipairs(keybindSpecs) do
@@ -5535,36 +5530,32 @@ do
         end
     end))
 
-    local function executeBindByName(bindName)
-        if not bindName or bindName == "" or bindName == "None" then return end
-        local kb = Config.Keybinds
-        if bindName == kb.Invisicam  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
-        if bindName == kb.Noclip     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
-        if bindName == kb.AntiVoid   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
-        if bindName == kb.AntiSeats  then Funcs.setFeatureState("AntiSeats",  not State.AntiSeats) end
-        if bindName == kb.Fly        then Funcs.setFeatureState("Fly",        not State.Fly) end
-        if bindName == kb.FreeCam    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
-        if bindName == kb.Fullbright then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
-        if bindName == kb.NoFog      then Funcs.setFeatureState("NoFog",      not State.NoFog) end
-        if bindName == kb.XRay       then Funcs.setFeatureState("FPXRay",     not State.FPXRay) end
-        if bindName == kb.ESP        then Funcs.setFeatureState("ESP",        not State.ESP) end
-        if bindName == kb.InfJump    then Funcs.setFeatureState("InfJump",    not State.InfJump) end
-        if bindName == kb.Restore    then Funcs.RestoreMap() end
-        if bindName == kb.Teleport   then TeleportAt(Services.UserInputService:GetMouseLocation(), true) end
-        if bindName == kb.Delete     then DeletePartAt(Services.UserInputService:GetMouseLocation(), true) end
+    local function isKeyMatch(codeName, bindName)
+        return bindName and bindName ~= "" and bindName ~= "None" and codeName == bindName
     end
 
     HubMaid:GiveTask(Services.UserInputService.InputBegan:Connect(function(input, gp)
         if gp or Runtime.listeningFor or Runtime.hubUnloaded then return end
-
-        if State.InfJump and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.Space then
-            triggerInfiniteJump()
-        end
-
-        if input.UserInputType == Enum.UserInputType.MouseButton3
-            or input.UserInputType == Enum.UserInputType.MouseButton4
-            or input.UserInputType == Enum.UserInputType.MouseButton5 then
-            executeBindByName(input.UserInputType.Name)
+        if input.UserInputType == Enum.UserInputType.Keyboard then
+            local codeName = input.KeyCode.Name
+            local kb = Config.Keybinds
+            if State.InfJump and input.KeyCode == Enum.KeyCode.Space then
+                triggerInfiniteJump()
+            end
+            if isKeyMatch(codeName, kb.Invisicam)  then Funcs.setFeatureState("Invisicam",  not State.Invisicam) end
+            if isKeyMatch(codeName, kb.Noclip)     then Funcs.setFeatureState("Noclip",     not State.Noclip) end
+            if isKeyMatch(codeName, kb.AntiVoid)   then Funcs.setFeatureState("AntiVoid",   not State.AntiVoid) end
+            if isKeyMatch(codeName, kb.AntiSeats)  then Funcs.setFeatureState("AntiSeats",  not State.AntiSeats) end
+            if isKeyMatch(codeName, kb.Fly)        then Funcs.setFeatureState("Fly",        not State.Fly) end
+            if isKeyMatch(codeName, kb.FreeCam)    then Funcs.setFeatureState("FreeCam",    not State.FreeCam) end
+            if isKeyMatch(codeName, kb.Fullbright) then Funcs.setFeatureState("Fullbright", not State.Fullbright) end
+            if isKeyMatch(codeName, kb.NoFog)      then Funcs.setFeatureState("NoFog",      not State.NoFog) end
+            if isKeyMatch(codeName, kb.XRay)       then Funcs.setFeatureState("FPXRay",     not State.FPXRay) end
+            if isKeyMatch(codeName, kb.ESP)        then Funcs.setFeatureState("ESP",        not State.ESP) end
+            if isKeyMatch(codeName, kb.InfJump)    then Funcs.setFeatureState("InfJump",    not State.InfJump) end
+            if isKeyMatch(codeName, kb.Restore)    then Funcs.RestoreMap() end
+            if isKeyMatch(codeName, kb.Teleport)   then TeleportAt(Services.UserInputService:GetMouseLocation(), true) end
+            if isKeyMatch(codeName, kb.Delete)     then DeletePartAt(Services.UserInputService:GetMouseLocation(), true) end
         end
     end))
 
