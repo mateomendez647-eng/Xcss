@@ -3678,9 +3678,7 @@ do
     TabMove:AddToggle({ Key = "InfJump",   Icon = "⚡", Title = "Infinite Jump",            Callback = Funcs.toggleInfJump })
     TabMove:AddToggle({ Key = "AntiVoid",  Icon = "🛡️", Title = "Anti-Void (Evitar Caída)", Callback = Funcs.toggleAntiVoid })
     TabMove:AddToggle({ Key = "AntiSeats", Icon = "🚫", Title = "Anti-Sillas del Mapa",     Callback = Funcs.toggleAntiSeats })
-    if isTouchDevice then
-        TabMove:AddToggle({ Key = "TPS", Icon = "📍", Title = "TPS (Toque en mapa)", Callback = function(v) State.TPS = v end })
-    end
+    TabMove:AddToggle({ Key = "TPS", Icon = "📍", Title = isTouchDevice and "TPS (Toque en mapa)" or "TPS (Click en mapa)", Callback = function(v) State.TPS = v end })
     TabMove:AddButton({ Title = "💀 Volver donde morí", Callback = Funcs.returnToDeathLocation })
 
     TabMove:AddSection("Waypoints del Juego")
@@ -5056,11 +5054,7 @@ do
         UI.MiniBtn.Position = getSavedUDim2("MiniBtn")
         for qName, qBtn in pairs(QuickButtons) do
             qBtn.Position = getSavedUDim2("Quick_" .. qName)
-            if qName == "TPS" and not isTouchDevice then
-                qBtn.Visible = false
-            else
-                qBtn.Visible = Runtime.quickButtonsMaster and (Config.QuickVisible[qName] ~= false)
-            end
+            qBtn.Visible = Runtime.quickButtonsMaster and (Config.QuickVisible[qName] ~= false)
         end
     end
 
@@ -5138,7 +5132,7 @@ do
     })
 
     local quickSpecs = {
-        {Key = "TPS",             Label = "Botón TPS (Toque)",     TouchOnly = true},
+        {Key = "TPS",             Label = "Botón TPS (Mapa)"},
         {Key = "Invisicam",       Label = "Botón Invisicam (INV)"},
         {Key = "FPXRay",          Label = "Botón FP X-Ray (XRY)"},
         {Key = "ESP",             Label = "Botón ESP (ESP)"},
@@ -5157,18 +5151,16 @@ do
     }
 
     for _, item in ipairs(quickSpecs) do
-        if not item.TouchOnly or isTouchDevice then
-            TabConfig:AddToggle({
-                Icon = "🔘", Title = item.Label, Default = Config.QuickVisible[item.Key] ~= false,
-                Callback = function(val)
-                    Config.QuickVisible[item.Key] = val
-                    saveStore()
-                    if QuickButtons[item.Key] then
-                        QuickButtons[item.Key].Visible = val and Runtime.quickButtonsMaster
-                    end
+        TabConfig:AddToggle({
+            Icon = "🔘", Title = item.Label, Default = Config.QuickVisible[item.Key] ~= false,
+            Callback = function(val)
+                Config.QuickVisible[item.Key] = val
+                saveStore()
+                if QuickButtons[item.Key] then
+                    QuickButtons[item.Key].Visible = val and Runtime.quickButtonsMaster
                 end
-            })
-        end
+            end
+        })
     end
 
     TabConfig:AddSection("Atajos de Teclado (PC) — ✕ para quitar")
@@ -5258,7 +5250,7 @@ do
         btn.Text = shortText
         btn.TextSize = 9
         btn.Font = Enum.Font.GothamBold
-        btn.Visible = (name == "TPS" and not isTouchDevice) and false or (Config.QuickVisible[name] ~= false)
+        btn.Visible = Config.QuickVisible[name] ~= false
         Stealth.New("UICorner", btn).CornerRadius = UDim.new(1, 0)
         local stroke = UI.applyNeonStroke(btn, isActionBtn and THEME.AccentRed or THEME.Accent, 0.4, 1.3)
 
@@ -5322,9 +5314,7 @@ do
         end)
     end
 
-    if isTouchDevice then
-        createQuickBtn("TPS", "TPS", function() Funcs.setFeatureState("TPS", not State.TPS) end)
-    end
+    createQuickBtn("TPS",             "TPS", function() Funcs.setFeatureState("TPS",             not State.TPS) end)
     createQuickBtn("Invisicam",       "INV", function() Funcs.setFeatureState("Invisicam",       not State.Invisicam) end)
     createQuickBtn("FPXRay",          "XRY", function() Funcs.setFeatureState("FPXRay",          not State.FPXRay) end)
     createQuickBtn("ESP",             "ESP", function() Funcs.setFeatureState("ESP",             not State.ESP) end)
@@ -5353,11 +5343,7 @@ do
         UI.MasterQuickBtn.BackgroundColor3 = Runtime.quickButtonsMaster and THEME.AccentGreen or THEME.SwitchOff
         UI.masterQuickStroke.Color = Runtime.quickButtonsMaster and THEME.AccentGreen or THEME.Accent
         for name, btn in pairs(QuickButtons) do
-            if name == "TPS" and not isTouchDevice then
-                btn.Visible = false
-            else
-                btn.Visible = Runtime.quickButtonsMaster and (Config.QuickVisible[name] ~= false)
-            end
+            btn.Visible = Runtime.quickButtonsMaster and (Config.QuickVisible[name] ~= false)
         end
     end)
 
@@ -5583,38 +5569,41 @@ do
         return false
     end
 
-    local touchState = { active = false, startTime = 0, isCameraDrag = false, startPos = Vector2.zero }
+    local pointerState = { active = false, startTime = 0, isCameraDrag = false, startPos = Vector2.zero }
     HubMaid:GiveTask(Services.UserInputService.InputBegan:Connect(function(input, gp)
         if gp or Runtime.hubUnloaded then return end
-        if input.UserInputType == Enum.UserInputType.Touch then
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if input.UserInputType == Enum.UserInputType.MouseButton1 and not (State.TPS or State.DeleteMode) then
+                return
+            end
             local pos = Vector2.new(input.Position.X, input.Position.Y)
             if isOverGui(pos) then return end
-            touchState.active = true
-            touchState.startTime = os.clock()
-            touchState.isCameraDrag = false
-            touchState.startPos = pos
+            pointerState.active = true
+            pointerState.startTime = os.clock()
+            pointerState.isCameraDrag = false
+            pointerState.startPos = pos
         end
     end))
 
     HubMaid:GiveTask(Services.UserInputService.InputChanged:Connect(function(input, gp)
         if gp or Runtime.hubUnloaded then return end
-        if input.UserInputType == Enum.UserInputType.Touch and touchState.active then
+        if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) and pointerState.active then
             local currentPos = Vector2.new(input.Position.X, input.Position.Y)
-            if (currentPos - touchState.startPos).Magnitude > 14 then
-                touchState.isCameraDrag = true
+            if (currentPos - pointerState.startPos).Magnitude > 14 then
+                pointerState.isCameraDrag = true
             end
         end
     end))
 
     HubMaid:GiveTask(Services.UserInputService.InputEnded:Connect(function(input, gp)
         if gp or Runtime.hubUnloaded then return end
-        if input.UserInputType == Enum.UserInputType.Touch and touchState.active then
-            touchState.active = false
-            if (os.clock() - touchState.startTime) < 0.4 and not touchState.isCameraDrag then
+        if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and pointerState.active then
+            pointerState.active = false
+            if (os.clock() - pointerState.startTime) < 0.4 and not pointerState.isCameraDrag then
                 if State.DeleteMode then
-                    DeletePartAt(touchState.startPos, false)
+                    DeletePartAt(pointerState.startPos, false)
                 elseif State.TPS then
-                    TeleportAt(touchState.startPos, false)
+                    TeleportAt(pointerState.startPos, false)
                 end
             end
         end
