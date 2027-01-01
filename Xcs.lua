@@ -227,6 +227,7 @@ local function buildDefaultProfile()
         ESPIgnoreTeams = false,
         ESPNPCs = false,
         ESPInteractives = false,
+        ESPInteractiveLabels = false,
         ESPInteractiveRange = 200,
         ESPMode = "Wallhack",
         ESPBodyMarker = true,
@@ -332,6 +333,9 @@ loadStore()
 local Config = Store.Profiles[Store.ActiveProfile]
 if Config.ESPTeammates == nil then
     Config.ESPTeammates = true
+end
+if Config.ESPInteractiveLabels == nil then
+    Config.ESPInteractiveLabels = false
 end
 local THEME = PRESET_THEMES[Config.Theme] or PRESET_THEMES["Neon Cyan"]
 
@@ -2113,6 +2117,7 @@ do
         local isVisibleMode = (Config.ESPMode == "Visible")
         local canSee = isObj or (not isVisibleMode) or isRigVisible(rig, headPart, torsoPart)
         local borderCol = (modeTag == "Team") and TEAM_OUTLINE or ((modeTag == "NPC") and NPC_OUTLINE or (isObj and OBJ_OUTLINE or ENEMY_OUTLINE))
+        local showObjLabels = (Config.ESPInteractiveLabels == true)
 
         local hl = Stealth.New("Highlight", UI.ScreenGui)
         hl.Adornee = rig
@@ -2150,7 +2155,7 @@ do
         infoGui.Size = UDim2.new(0, 220, 0, 22)
         infoGui.StudsOffset = isObj and Vector3.new(0, 1.5, 0) or ((headPart.Name == "Head") and Vector3.new(0, 2.1, 0) or Vector3.new(0, 3.2, 0))
         infoGui.MaxDistance = 3500
-        infoGui.Enabled = canSee and (isObj or shouldShowESPBillboard())
+        infoGui.Enabled = isObj and showObjLabels or (canSee and shouldShowESPBillboard())
 
         local pill = Stealth.New("Frame", infoGui)
         pill.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2404,6 +2409,7 @@ do
         local showInfo = shouldShowESPBillboard()
         local showBody = (Config.ESPBodyMarker ~= false)
         local isVisibleMode = (Config.ESPMode == "Visible")
+        local showObjLabels = (Config.ESPInteractiveLabels == true)
         local myRig = Funcs.getPlayerRig(LocalPlayer)
         local _, myTorso = getRigParts(myRig)
 
@@ -2493,12 +2499,17 @@ do
             if not entry or not entry.InfoGui or not entry.InfoGui.Parent or not entry.InfoGui.Adornee then
                 Funcs.applyESPToRig(adornee, item.Label, adornee, "Object")
                 entry = Modules.espEntries[adornee]
-            else
-                entry.InfoGui.Enabled = true
-                entry.Label.Text = buildESPString(item.Label, nil, item.Dist, "Object")
             end
-            if entry and entry.Highlight then
-                entry.Highlight.Enabled = item.UseHighlight
+            if entry then
+                if entry.InfoGui and entry.InfoGui.Parent then
+                    entry.InfoGui.Enabled = showObjLabels
+                    if showObjLabels then
+                        entry.Label.Text = buildESPString(item.Label, nil, item.Dist, "Object")
+                    end
+                end
+                if entry.Highlight then
+                    entry.Highlight.Enabled = item.UseHighlight
+                end
             end
         end
 
@@ -3925,6 +3936,11 @@ do
         Icon = "📦", Title = "ESP: Ítems / Interactivos", Default = Config.ESPInteractives == true,
         Callback = function(v) Config.ESPInteractives = v; saveStore(); Funcs.refreshESPAll() end
     })
+    Controls.espInteractiveLabelsToggle = TabVisuals:AddToggle({
+        Parent = espGroup.Container,
+        Icon = "🏷️", Title = "ESP: Nombres de Ítems", Default = Config.ESPInteractiveLabels == true,
+        Callback = function(v) Config.ESPInteractiveLabels = v; saveStore(); Funcs.refreshESPBillboards() end
+    })
     Controls.espInteractiveRangeSlider = TabVisuals:AddSlider({
         Parent = espGroup.Container,
         Title = "Rango Ítems ESP", Min = 30, Max = 500, Default = Config.ESPInteractiveRange or 200, Suffix = " st",
@@ -5088,6 +5104,9 @@ do
         Controls.espIgnoreTeamsToggle.Set(Config.ESPIgnoreTeams == true, true)
         Controls.espNpcsToggle.Set(Config.ESPNPCs == true, true)
         Controls.espInteractivesToggle.Set(Config.ESPInteractives == true, true)
+        if Controls.espInteractiveLabelsToggle then
+            Controls.espInteractiveLabelsToggle.Set(Config.ESPInteractiveLabels == true, true)
+        end
         Controls.espInteractiveRangeSlider.Set(Config.ESPInteractiveRange or 200)
         Controls.espBodyMarkerToggle.Set(Config.ESPBodyMarker ~= false, true)
         Controls.espInfoToggle.Set(Config.ESPInfo ~= false, true)
@@ -5587,7 +5606,7 @@ do
 
     HubMaid:GiveTask(Services.UserInputService.InputChanged:Connect(function(input, gp)
         if gp or Runtime.hubUnloaded then return end
-        if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) and pointerState.active then
+        if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType.MouseMovement) and pointerState.active then
             local currentPos = Vector2.new(input.Position.X, input.Position.Y)
             if (currentPos - pointerState.startPos).Magnitude > 14 then
                 pointerState.isCameraDrag = true
